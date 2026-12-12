@@ -54,39 +54,49 @@ export const buildMockData = (userId: string) => {
   const sets = (weight: number, reps: number[], warmups = 0) =>
     reps.map((r, i) => ({ weight: i < warmups ? Math.round(weight * 0.6) : weight, reps: r, isWarmup: i < warmups }));
 
-  const history: WorkoutHistory[] = [
-    {
-      id: 'h1', user_id: userId, planId: 'p1', planName: 'Push', date: daysAgo(2), duration: 3900,
+  // ~12 weeks of Push/Pull/Legs with steady progress, a stalled bench and a skipped week.
+  const template: Record<string, { id: string; base: number; step: number; reps: number[]; warmups?: number; stall?: boolean }[]> = {
+    p1: [
+      { id: 'e1', base: 70, step: 1.25, reps: [12, 5, 8, 7, 6], warmups: 2, stall: true },
+      { id: 'e2', base: 24, step: 0.5, reps: [10, 9, 8] },
+      { id: 'e3', base: 37.5, step: 0.75, reps: [9, 8, 8] },
+      { id: 'e4', base: 8, step: 0.2, reps: [15, 13, 12] },
+      { id: 'e5', base: 25, step: 0.6, reps: [12, 11, 10] },
+    ],
+    p2: [
+      { id: 'e6', base: 0, step: 0, reps: [8, 8, 7, 6], warmups: 1 },
+      { id: 'e7', base: 60, step: 1, reps: [10, 9, 8] },
+      { id: 'e8', base: 12, step: 0.3, reps: [12, 11, 10] },
+    ],
+    p3: [
+      { id: 'e9', base: 90, step: 2, reps: [10, 5, 8, 7, 6, 6], warmups: 2 },
+      { id: 'e10', base: 110, step: 2.5, reps: [12, 10, 9] },
+      { id: 'e11', base: 30, step: 0.5, reps: [15, 14, 12] },
+    ],
+  };
+  const names: Record<string, string> = { p1: 'Push', p2: 'Pull', p3: 'Legs' };
+  const round = (w: number) => Math.round(w / 1.25) * 1.25;
+  const history: WorkoutHistory[] = [];
+  let n = 0;
+  for (let day = 84; day >= 2; day -= 2) {
+    if (day >= 35 && day < 42) continue; // a week off
+    if (day % 6 === 0) continue; // not every other day
+    const planId = ['p1', 'p2', 'p3'][n % 3];
+    const k = Math.floor(n / 3);
+    history.push({
+      id: `h${n}`, user_id: userId, planId, planName: names[planId], date: daysAgo(day),
+      duration: 3300 + (n % 4) * 300,
       exercises: [
-        { exerciseId: 'e1', sets: sets(82.5, [12, 5, 8, 7, 6], 2) },
-        { exerciseId: 'e2', sets: sets(30, [10, 9, 8]) },
-        { exerciseId: 'e3', sets: sets(45, [9, 8, 8]) },
-        { exerciseId: 'e12', cardioPerformance: { duration: 620, distance: 1.6 } },
+        ...template[planId].map(t => ({
+          exerciseId: t.id,
+          sets: sets(round(t.base + t.step * (t.stall && k > 6 ? 6 : k)), t.reps, t.warmups ?? 0),
+        })),
+        ...(planId === 'p1' ? [{ exerciseId: 'e12', cardioPerformance: { duration: 600 + k * 15, distance: +(1.4 + k * 0.04).toFixed(2) } }] : []),
       ],
-    },
-    {
-      id: 'h2', user_id: userId, planId: 'p3', planName: 'Legs', date: daysAgo(4), duration: 4200,
-      exercises: [
-        { exerciseId: 'e9', sets: sets(110, [10, 5, 8, 7, 6, 6], 2) },
-        { exerciseId: 'e10', sets: sets(140, [12, 10, 9]) },
-      ],
-    },
-    {
-      id: 'h3', user_id: userId, planId: 'p2', planName: 'Pull', date: daysAgo(6), duration: 3300,
-      exercises: [
-        { exerciseId: 'e6', sets: sets(10, [8, 8, 7, 6], 1) },
-        { exerciseId: 'e7', sets: sets(70, [10, 9, 8]) },
-        { exerciseId: 'e8', sets: sets(16, [12, 11, 10]) },
-      ],
-    },
-    {
-      id: 'h4', user_id: userId, planId: 'p1', planName: 'Push', date: daysAgo(9), duration: 3700,
-      exercises: [
-        { exerciseId: 'e1', sets: sets(80, [12, 5, 8, 8, 6], 2) },
-        { exerciseId: 'e12', cardioPerformance: { duration: 600, distance: 1.5 } },
-      ],
-    },
-  ];
+    });
+    n++;
+  }
+  history.reverse();
 
   return { exercises, plans, history };
 };
