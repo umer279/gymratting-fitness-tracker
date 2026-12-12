@@ -89,7 +89,7 @@ const AuthScreen: React.FC = () => {
         <div className="min-h-[100dvh] flex flex-col items-center justify-center px-5 pt-safe pb-safe">
             <div className="w-full max-w-sm">
                 <div className="flex flex-col items-center mb-8">
-                    <img src="/logo.png" alt="Gymratting" className="w-28 h-28 mb-5" />
+                    <img src="/icon-512.png" alt="Gymratting" className="w-28 h-28 mb-5" />
                     <h1 className="font-display text-5xl font-bold uppercase tracking-tight leading-none">Gymratting</h1>
                 </div>
 

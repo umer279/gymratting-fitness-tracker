@@ -38,7 +38,7 @@ const AppContent: React.FC = () => {
   if (state.isLoading) {
     return (
       <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-6" role="status" aria-label={t('loading')}>
-        <img src="/logo.png" alt="" className="h-20 w-20 animate-pulse" />
+        <img src="/icon-192.png" alt="" className="h-20 w-20 animate-pulse" />
         <p className="sr-only">{t('loading')}</p>
       </div>
     );
@@ -142,7 +142,7 @@ const MainApp: React.FC = () => {
       {/* Desktop side rail */}
       <nav className="sticky top-0 hidden h-[100dvh] w-60 shrink-0 flex-col border-r border-line/60 bg-surface p-4 md:flex">
         <div className="mb-8 flex items-center gap-3 px-2 pt-2">
-          <img src="/logo.png" alt="" className="h-10 w-10" />
+          <img src="/icon-192.png" alt="" className="h-10 w-10" />
           <span className="font-display text-2xl font-bold uppercase tracking-tight">Gymratting</span>
         </div>
         {navItems.map(item => (
