@@ -1,142 +1,122 @@
-
-
 import React, { useState } from 'react';
 import { useFitness } from '../context/FitnessContext';
 import { AVATARS } from '../constants';
-import { Save, LogOut, ShieldAlert, X, DownloadCloud, Share, Menu } from 'lucide-react';
+import { LogOut, ShieldAlert, DownloadCloud, Share, Menu } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { useLanguage } from '../context/LanguageContext';
+import { Button, Field, Segmented, Sheet, inputClass, useFeedback, cx } from './ui';
 
 interface SettingsModalProps {
-    onClose: () => void;
+  onClose: () => void;
 }
 
 const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
-    const { state, updateProfile, deleteAccount, triggerInstallPrompt } = useFitness();
-    const { language, setLanguage, t } = useLanguage();
-    const [name, setName] = useState(state.profile?.name || '');
-    const [avatar, setAvatar] = useState(state.profile?.avatar || AVATARS[0]);
-    const [isLoading, setIsLoading] = useState(false);
+  const { state, updateProfile, deleteAccount, triggerInstallPrompt } = useFitness();
+  const { language, setLanguage, t } = useLanguage();
+  const { confirm, toast } = useFeedback();
+  const [name, setName] = useState(state.profile?.name || '');
+  const [avatar, setAvatar] = useState(state.profile?.avatar || AVATARS[0]);
+  const [isLoading, setIsLoading] = useState(false);
+  const dirty = name.trim() !== state.profile?.name || avatar !== state.profile?.avatar;
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!state.profile || !name.trim() || isLoading) return;
-        setIsLoading(true);
-        await updateProfile(state.profile.id, name, avatar);
-        setIsLoading(false);
-        onClose();
-    };
+  const handleSave = async () => {
+    if (!state.profile || !name.trim() || isLoading) return;
+    setIsLoading(true);
+    await updateProfile(state.profile.id, name.trim(), avatar);
+    setIsLoading(false);
+    toast(t('profile_saved_toast'));
+    onClose();
+  };
 
-    const handleLogout = async () => {
-        await supabase.auth.signOut();
-        onClose();
-    };
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    onClose();
+  };
 
-    const handleDeleteAccount = async () => {
-        if (window.confirm(t('settings_delete_account_confirm'))) {
-            await deleteAccount();
-            onClose();
-        }
-    };
+  const handleDeleteAccount = async () => {
+    const ok = await confirm({
+      title: t('settings_delete_account_button'),
+      message: t('settings_delete_account_confirm'),
+      confirmLabel: t('settings_delete_account_button'),
+      cancelLabel: t('cancel_button'),
+      danger: true,
+    });
+    if (ok) {
+      await deleteAccount();
+      onClose();
+    }
+  };
 
+  const installHint = (key: 'settings_install_android_instructions' | 'settings_install_ios_instructions', Icon: React.ElementType) => {
+    const [before, after] = t(key, { icon: '{{icon}}' }).split('{{icon}}');
     return (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-            <div className="bg-slate-800 rounded-lg shadow-xl p-6 w-full max-w-md relative">
-                <button onClick={onClose} className="absolute top-3 right-3 text-slate-400 hover:text-white"><X /></button>
-                <h2 className="text-2xl font-bold mb-6 text-white">{t('settings_title')}</h2>
-                
-                <form onSubmit={handleSubmit}>
-                    <div className="mb-4">
-                        <label htmlFor="profileName" className="block text-sm font-medium text-slate-300 mb-1">{t('settings_name_label')}</label>
-                        <input
-                            id="profileName"
-                            type="text"
-                            value={name}
-                            onChange={e => setName(e.target.value)}
-                            className="w-full bg-slate-700 border-slate-600 rounded-md p-2 text-white placeholder-slate-400"
-                            required
-                            disabled={isLoading}
-                        />
-                    </div>
-                    <div className="mb-6">
-                        <label className="block text-sm font-medium text-slate-300 mb-2">{t('settings_avatar_label')}</label>
-                        <div className="grid grid-cols-4 gap-4">
-                            {AVATARS.map(av => (
-                                <button
-                                    key={av}
-                                    type="button"
-                                    onClick={() => setAvatar(av)}
-                                    className={`text-4xl p-2 rounded-full flex items-center justify-center transition-all ${avatar === av ? 'bg-electric-blue-600 scale-110' : 'bg-slate-700 hover:bg-slate-600'}`}
-                                    disabled={isLoading}
-                                >
-                                    {av}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                    <div className="flex justify-end">
-                        <button type="submit" className="px-4 py-2 bg-electric-blue-600 text-white font-bold rounded-lg hover:bg-electric-blue-500 flex items-center disabled:opacity-50" disabled={isLoading}>
-                            <Save className="w-4 h-4 mr-2"/> {isLoading ? t('settings_saving_button') : t('settings_save_button')}
-                        </button>
-                    </div>
-                </form>
-
-                <div className="border-t border-slate-700 my-6"></div>
-
-                <div className="mb-6">
-                    <label className="block text-sm font-medium text-slate-300 mb-2">Language</label>
-                    <div className="flex rounded-lg bg-slate-900 p-1 w-full">
-                        <button onClick={() => setLanguage('en')} className={`flex-1 p-2 rounded-md text-sm font-semibold transition-colors ${language === 'en' ? 'bg-electric-blue-600 text-white' : 'text-slate-300 hover:bg-slate-700'}`}>
-                            English
-                        </button>
-                         <button onClick={() => setLanguage('it')} className={`flex-1 p-2 rounded-md text-sm font-semibold transition-colors ${language === 'it' ? 'bg-electric-blue-600 text-white' : 'text-slate-300 hover:bg-slate-700'}`}>
-                            Italiano
-                        </button>
-                    </div>
-                </div>
-
-                <div className="space-y-3">
-                    {state.deferredPrompt && (
-                        <button
-                            onClick={triggerInstallPrompt}
-                            className="w-full flex items-center justify-center text-sm py-2 px-3 bg-electric-blue-600 text-white font-bold hover:bg-electric-blue-500 rounded-lg transition-colors"
-                        >
-                            <DownloadCloud className="w-4 h-4 mr-2" />
-                            {t('settings_download_app_button')}
-                        </button>
-                    )}
-                    {state.showAndroidInstallInstructions && (
-                         <div className="text-center p-3 bg-slate-700 rounded-lg border border-slate-600">
-                            <p className="text-sm font-semibold text-slate-200 mb-2">{t('settings_install_android_title')}</p>
-                            <p className="text-xs text-slate-300 leading-relaxed">
-                            {t('settings_install_android_instructions', { icon: '' }).split('{{icon}}')[0]}
-                            <Menu className="inline-block w-4 h-4 mx-1" />
-                            {t('settings_install_android_instructions', { icon: '' }).split('{{icon}}')[1]}
-                            </p>
-                        </div>
-                    )}
-                    {state.showIosInstallInstructions && (
-                         <div className="text-center p-3 bg-slate-700 rounded-lg border border-slate-600">
-                            <p className="text-sm font-semibold text-slate-200 mb-2">{t('settings_install_ios_title')}</p>
-                            <p className="text-xs text-slate-300 leading-relaxed">
-                            {t('settings_install_ios_instructions', { icon: '' }).split('{{icon}}')[0]}
-                            <Share className="inline-block w-4 h-4 mx-1" />
-                            {t('settings_install_ios_instructions', { icon: '' }).split('{{icon}}')[1]}
-                            </p>
-                        </div>
-                    )}
-                    <button onClick={handleLogout} className="w-full flex items-center justify-center text-sm py-2 px-3 bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors">
-                        <LogOut className="w-4 h-4 mr-2" />
-                        {t('settings_logout_button')}
-                    </button>
-                    <button onClick={handleDeleteAccount} className="w-full flex items-center justify-center text-sm py-2 px-3 bg-red-900/50 text-red-400 hover:bg-red-900 hover:text-red-300 rounded-lg transition-colors">
-                        <ShieldAlert className="w-4 h-4 mr-2" />
-                        {t('settings_delete_account_button')}
-                    </button>
-                </div>
-            </div>
-        </div>
+      <div className="rounded-2xl bg-raised p-4">
+        <p className="font-semibold">{t('settings_install_ios_title')}</p>
+        <p className="mt-1 text-sm leading-relaxed text-muted">
+          {before}<Icon className="mx-1 inline-block h-4 w-4 align-text-bottom text-ink" />{after}
+        </p>
+      </div>
     );
+  };
+
+  return (
+    <Sheet
+      title={t('settings_title')}
+      onClose={onClose}
+      size="lg"
+      footer={dirty ? (
+        <Button size="lg" block onClick={handleSave} disabled={isLoading || !name.trim()}>
+          {isLoading ? t('settings_saving_button') : t('settings_save_button')}
+        </Button>
+      ) : undefined}
+    >
+      <div className="space-y-6 pt-2">
+        <Field label={t('settings_name_label')} htmlFor="profile-name">
+          <input id="profile-name" type="text" value={name} onChange={e => setName(e.target.value)} className={inputClass} disabled={isLoading} />
+        </Field>
+
+        <Field label={t('settings_avatar_label')}>
+          <div className="grid grid-cols-4 gap-2">
+            {AVATARS.map(av => (
+              <button
+                key={av}
+                type="button"
+                onClick={() => setAvatar(av)}
+                className={cx(
+                  'flex aspect-square items-center justify-center rounded-2xl text-3xl transition-[background-color,transform] active:scale-90',
+                  avatar === av ? 'bg-accent' : 'bg-raised',
+                )}
+              >
+                {av}
+              </button>
+            ))}
+          </div>
+        </Field>
+
+        <Field label={t('settings_language_label')}>
+          <Segmented value={language} onChange={setLanguage} options={[{ value: 'it', label: 'Italiano' }, { value: 'en', label: 'English' }]} />
+        </Field>
+
+        {state.deferredPrompt && (
+          <Button variant="secondary" size="lg" block onClick={triggerInstallPrompt}>
+            <DownloadCloud className="h-5 w-5" />{t('settings_download_app_button')}
+          </Button>
+        )}
+        {state.showAndroidInstallInstructions && installHint('settings_install_android_instructions', Menu)}
+        {state.showIosInstallInstructions && installHint('settings_install_ios_instructions', Share)}
+
+        <div className="space-y-2 border-t border-line/60 pt-5">
+          {state.user?.email && <p className="pb-1 text-center text-sm text-faint">{state.user.email}</p>}
+          <Button variant="secondary" size="lg" block onClick={handleLogout}>
+            <LogOut className="h-5 w-5" />{t('settings_logout_button')}
+          </Button>
+          <Button variant="ghost" size="lg" block className="!text-danger" onClick={handleDeleteAccount}>
+            <ShieldAlert className="h-5 w-5" />{t('settings_delete_account_button')}
+          </Button>
+        </div>
+      </div>
+    </Sheet>
+  );
 };
 
 export default SettingsModal;

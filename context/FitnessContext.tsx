@@ -3,7 +3,7 @@ import { Exercise, WorkoutPlan, WorkoutHistory, Profile } from '../types';
 import { supabase } from '../lib/supabaseClient';
 import { Session, User } from '@supabase/supabase-js';
 import { AVATARS } from '../constants';
-import { GoogleGenAI } from '@google/genai';
+import { buildMockData } from '../lib/mockData';
 import { useLanguage } from './LanguageContext';
 
 // Combined state
@@ -140,6 +140,7 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
       };
       const mockProfile: Profile = { id: mockUser.id, name: 'Local Dev', avatar: '🏆', is_pro: true };
       dispatch({ type: 'SET_SESSION_AND_PROFILE', payload: { session: mockSession, profile: mockProfile } });
+      dispatch({ type: 'SET_USER_DATA', payload: buildMockData(mockUser.id) });
       return;
     }
     // --- END: Local Development Mock ---
@@ -308,6 +309,8 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
     if (!apiKey) {
         return t('ai_error_no_key');
     }
+    // Loaded on demand: the SDK is large and most sessions never use it.
+    const { GoogleGenAI } = await import('@google/genai');
     const ai = new GoogleGenAI({ apiKey });
 
     const systemInstruction = language === 'it' ? t('ai_system_prompt_it') : t('ai_system_prompt_en');

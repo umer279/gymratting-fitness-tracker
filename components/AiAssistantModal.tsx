@@ -113,30 +113,32 @@ const AiAssistantModal: React.FC<AiAssistantModalProps> = ({ onClose, initialPro
     ];
 
     const markdownComponents = {
-        h3: ({node, ...props}: any) => <h3 className="text-lg font-semibold text-electric-blue-400 my-2" {...props} />,
+        h3: ({node, ...props}: any) => <h3 className="text-lg font-semibold text-accent my-2" {...props} />,
         ul: ({node, ...props}: any) => <ul className="list-disc list-inside space-y-1 my-2" {...props} />,
         li: ({node, ...props}: any) => <li className="pl-2" {...props} />,
         p: ({node, ...props}: any) => <p className="mb-2 last:mb-0" {...props} />,
-        strong: ({node, ...props}: any) => <strong className="font-bold text-white" {...props} />,
-        hr: ({node, ...props}: any) => <hr className="border-slate-600 my-4" {...props} />,
+        strong: ({node, ...props}: any) => <strong className="font-bold text-ink" {...props} />,
+        hr: ({node, ...props}: any) => <hr className="border-line my-4" {...props} />,
     };
 
     return (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex flex-col z-50">
+        <div className="fixed inset-0 bg-bg flex flex-col z-50">
             {/* Header */}
-            <div className="flex-shrink-0 bg-slate-900/80 p-4 flex justify-between items-center border-b border-slate-700">
-                <div className="flex items-center">
-                    <Sparkles className="w-6 h-6 mr-3 text-electric-blue-400"/>
-                    <h2 className="text-xl font-bold text-white">{t('ai_modal_title')}</h2>
+            <div className="flex-shrink-0 bg-surface pt-safe border-b border-line/60">
+                <div className="flex items-center justify-between px-4 py-2">
+                    <div className="flex items-center">
+                        <Sparkles className="w-6 h-6 mr-3 text-accent"/>
+                        <h2 className="font-display text-2xl font-bold uppercase tracking-tight">{t('ai_modal_title')}</h2>
+                    </div>
+                    <button onClick={onClose} aria-label="Chiudi" className="h-11 w-11 -mr-2 flex items-center justify-center rounded-xl text-muted hover:text-ink"><X /></button>
                 </div>
-                <button onClick={onClose} className="text-slate-400 hover:text-white"><X /></button>
             </div>
 
             {/* Chat Area */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
                 {messages.map((msg, index) => (
                     <div key={index} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                        <div className={`max-w-prose p-3 rounded-lg ${msg.role === 'user' ? 'bg-electric-blue-600 text-white' : 'bg-slate-800 text-slate-200'}`}>
+                        <div className={`max-w-prose p-3 rounded-2xl ${msg.role === 'user' ? 'bg-accent text-accent-ink' : 'bg-raised text-ink'}`}>
                             {msg.role === 'model' ? (
                                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                                     {msg.content}
@@ -149,10 +151,10 @@ const AiAssistantModal: React.FC<AiAssistantModalProps> = ({ onClose, initialPro
                 ))}
                 {isLoading && (
                      <div className="flex justify-start">
-                        <div className="bg-slate-800 p-3 rounded-lg flex items-center space-x-2">
-                           <span className="w-2 h-2 bg-slate-500 rounded-full animate-pulse"></span>
-                           <span className="w-2 h-2 bg-slate-500 rounded-full animate-pulse [animation-delay:0.2s]"></span>
-                           <span className="w-2 h-2 bg-slate-500 rounded-full animate-pulse [animation-delay:0.4s]"></span>
+                        <div className="bg-raised p-3 rounded-2xl flex items-center space-x-2">
+                           <span className="w-2 h-2 bg-faint rounded-full animate-pulse"></span>
+                           <span className="w-2 h-2 bg-faint rounded-full animate-pulse [animation-delay:0.2s]"></span>
+                           <span className="w-2 h-2 bg-faint rounded-full animate-pulse [animation-delay:0.4s]"></span>
                         </div>
                     </div>
                 )}
@@ -160,11 +162,11 @@ const AiAssistantModal: React.FC<AiAssistantModalProps> = ({ onClose, initialPro
             </div>
 
             {/* Input Area */}
-            <div className="flex-shrink-0 bg-slate-900/80 p-4 border-t border-slate-700">
+            <div className="flex-shrink-0 bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-line/60">
                 {messages.length <= 1 && !initialPrompt && (
                     <div className="grid grid-cols-2 gap-2 mb-2">
                         {suggestedPrompts.map((prompt, i) => (
-                            <button key={i} onClick={() => handleSendMessage(prompt)} className="text-left text-sm p-2 bg-slate-800 rounded-md hover:bg-slate-700">
+                            <button key={i} onClick={() => handleSendMessage(prompt)} className="text-left text-sm p-2 bg-raised rounded-xl hover:bg-raised">
                                 {prompt}
                             </button>
                         ))}
@@ -176,10 +178,10 @@ const AiAssistantModal: React.FC<AiAssistantModalProps> = ({ onClose, initialPro
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
                         placeholder={t('ai_modal_input_placeholder')}
-                        className="flex-1 bg-slate-700 rounded-lg p-3 text-white placeholder-slate-400 focus:ring-2 focus:ring-electric-blue-500 border-none"
+                        className="flex-1 bg-raised rounded-2xl p-3 text-ink placeholder:text-faint outline-none focus:ring-2 focus:ring-accent border-none"
                         disabled={isLoading}
                     />
-                    <button type="submit" disabled={isLoading || !input.trim()} className="p-3 bg-electric-blue-600 rounded-lg text-white font-bold hover:bg-electric-blue-500 disabled:bg-slate-600 disabled:cursor-not-allowed">
+                    <button type="submit" disabled={isLoading || !input.trim()} className="p-3 bg-accent text-accent-ink rounded-2xl text-ink font-bold hover:bg-accent-strong disabled:opacity-40 disabled:cursor-not-allowed">
                         <Send />
                     </button>
                 </form>

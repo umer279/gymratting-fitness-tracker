@@ -3,10 +3,10 @@ import { supabase } from '../lib/supabaseClient';
 import { useLanguage } from '../context/LanguageContext';
 
 const inputClass =
-    'mt-1 block w-full bg-slate-700 border-slate-600 rounded-md p-3 text-white placeholder-slate-400 focus:ring-electric-blue-500 focus:border-electric-blue-500';
+    'mt-1.5 block w-full h-14 rounded-2xl bg-raised border border-line px-4 text-ink placeholder:text-faint outline-none transition-colors focus:border-accent';
 const primaryButtonClass =
-    'w-full flex justify-center py-3 px-4 bg-electric-blue-600 text-white font-bold rounded-lg hover:bg-electric-blue-500 transition-colors disabled:opacity-50';
-const linkButtonClass = 'text-sm font-medium text-electric-blue-400 hover:text-electric-blue-300 disabled:opacity-50';
+    'w-full h-14 flex items-center justify-center rounded-2xl bg-accent text-accent-ink text-base font-bold transition-transform active:scale-[0.97] disabled:opacity-40';
+const linkButtonClass = 'h-10 text-sm font-semibold text-accent disabled:opacity-50';
 
 const AuthScreen: React.FC = () => {
     const { t } = useLanguage();
@@ -86,20 +86,21 @@ const AuthScreen: React.FC = () => {
     };
 
     return (
-        <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4">
+        <div className="min-h-[100dvh] flex flex-col items-center justify-center px-5 pt-safe pb-safe">
             <div className="w-full max-w-sm">
-                <div className="flex flex-col items-center justify-center mb-8">
-                    <img src="/logo.png" alt="Gymratting Logo" className="w-32 h-32 mb-4" />
+                <div className="flex flex-col items-center mb-8">
+                    <img src="/logo.png" alt="Gymratting" className="w-28 h-28 mb-5" />
+                    <h1 className="font-display text-5xl font-bold uppercase tracking-tight leading-none">Gymratting</h1>
                 </div>
 
-                <div className="bg-slate-800 rounded-lg shadow-xl p-8">
-                    <h2 className="text-center text-xl font-bold mb-6 text-white">{t('auth_login_title')}</h2>
+                <div className="rounded-3xl bg-surface border border-line/60 p-6">
+                    <h2 className="text-center font-display text-2xl font-bold uppercase tracking-tight mb-4">{t('auth_login_title')}</h2>
 
                     {step === 'email' ? (
                         <form onSubmit={handleSendCode} className="space-y-6">
-                            <p className="text-sm text-slate-300 text-center">{t('auth_email_instructions')}</p>
+                            <p className="text-sm text-muted text-center">{t('auth_email_instructions')}</p>
                             <div>
-                                <label htmlFor="email" className="block text-sm font-medium text-slate-300">{t('auth_email_label')}</label>
+                                <label htmlFor="email" className="block text-sm font-medium text-muted">{t('auth_email_label')}</label>
                                 <input id="email" name="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
                             </div>
                             <button type="submit" disabled={loading} className={primaryButtonClass}>
@@ -108,11 +109,11 @@ const AuthScreen: React.FC = () => {
                         </form>
                     ) : (
                         <form onSubmit={handleVerifyCode} className="space-y-6">
-                            <p className="text-sm text-slate-300 text-center">
-                                {t('auth_code_instructions')} <span className="font-semibold text-white break-all">{email.trim()}</span>
+                            <p className="text-sm text-muted text-center">
+                                {t('auth_code_instructions')} <span className="font-semibold text-ink break-words">{email.trim()}</span>
                             </p>
                             <div>
-                                <label htmlFor="code" className="block text-sm font-medium text-slate-300">{t('auth_code_label')}</label>
+                                <label htmlFor="code" className="block text-sm font-medium text-muted">{t('auth_code_label')}</label>
                                 <input
                                     id="code"
                                     name="code"
@@ -124,7 +125,7 @@ const AuthScreen: React.FC = () => {
                                     required
                                     value={code}
                                     onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                                    className={`${inputClass} text-center text-2xl tracking-[0.5em]`}
+                                    className={`${inputClass} text-center font-display text-3xl font-bold tracking-[0.4em]`}
                                 />
                             </div>
                             <button type="submit" disabled={loading || code.length < 6} className={primaryButtonClass}>
@@ -141,8 +142,8 @@ const AuthScreen: React.FC = () => {
                         </form>
                     )}
 
-                    {error && <p className="mt-4 text-sm text-red-400 text-center">{error}</p>}
-                    {message && <p className="mt-4 text-sm text-green-400 text-center">{message}</p>}
+                    {error && <p className="mt-4 text-sm text-danger text-center">{error}</p>}
+                    {message && <p className="mt-4 text-sm text-accent text-center">{message}</p>}
                 </div>
             </div>
         </div>

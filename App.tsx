@@ -1,37 +1,35 @@
-
-
-
-
-
-
-
-
-
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { FitnessProvider, useFitness } from './context/FitnessContext';
 import PlansScreen from './components/PlansScreen';
 import HistoryScreen from './components/HistoryScreen';
 import ExercisesScreen from './components/ExercisesScreen';
-import WorkoutSession from './components/WorkoutSession';
-import { Dumbbell, History, List, Home, Loader, Sparkles, TrendingUp } from 'lucide-react';
+import WorkoutSession, { readSavedSessionPlanId } from './components/WorkoutSession';
+import { Home, ClipboardList, CalendarDays, BarChart3, Dumbbell, Sparkles } from 'lucide-react';
 import { WorkoutPlan } from './types';
 import Dashboard from './components/Dashboard';
 import AuthScreen from './components/AuthScreen';
 import AiAssistantModal from './components/AiAssistantModal';
 import AnalyticsScreen from './components/AnalyticsScreen';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
+import { FeedbackProvider, useFeedback, cx } from './components/ui';
 
-type Screen = 'DASHBOARD' | 'PLANS' | 'HISTORY' | 'EXERCISES' | 'ANALYTICS';
+export type Screen = 'home' | 'plans' | 'history' | 'progress' | 'exercises';
+const SCREENS: Screen[] = ['home', 'plans', 'history', 'progress', 'exercises'];
 
-const App: React.FC = () => {
-  return (
-    <LanguageProvider>
+const screenFromHash = (): Screen => {
+  const hash = window.location.hash.replace('#', '') as Screen;
+  return SCREENS.includes(hash) ? hash : 'home';
+};
+
+const App: React.FC = () => (
+  <LanguageProvider>
+    <FeedbackProvider>
       <FitnessProvider>
         <AppContent />
       </FitnessProvider>
-    </LanguageProvider>
-  );
-};
+    </FeedbackProvider>
+  </LanguageProvider>
+);
 
 const AppContent: React.FC = () => {
   const { state } = useFitness();
@@ -39,142 +37,172 @@ const AppContent: React.FC = () => {
 
   if (state.isLoading) {
     return (
-        <div className="min-h-screen bg-slate-900 flex items-center justify-center" role="status" aria-label={t('loading')}>
-            <Loader className="w-10 h-10 animate-spin text-electric-blue-500" aria-hidden="true" />
-            <p className="sr-only">{t('loading')}</p>
-        </div>
-    )
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-6" role="status" aria-label={t('loading')}>
+        <img src="/logo.png" alt="" className="h-20 w-20 animate-pulse" />
+        <p className="sr-only">{t('loading')}</p>
+      </div>
+    );
   }
-  
+
   if (!state.session || !state.profile) {
     return <AuthScreen />;
   }
-  
+
   return <MainApp />;
-}
+};
 
 const MainApp: React.FC = () => {
   const { state } = useFitness();
   const { t } = useLanguage();
-  const [activeScreen, setActiveScreen] = useState<Screen>('DASHBOARD');
+  const { toast } = useFeedback();
+  const [activeScreen, setActiveScreenState] = useState<Screen>(screenFromHash);
   const [activeWorkoutPlan, setActiveWorkoutPlan] = useState<WorkoutPlan | null>(null);
   const [showAiAssistant, setShowAiAssistant] = useState(false);
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
   const isAiEnabled = (import.meta as any).env.VITE_GEMINI_API_KEY;
 
+  // Tabs live in the URL hash, so the phone's back button/gesture moves between
+  // them instead of closing the app.
+  const setActiveScreen = useCallback((screen: Screen) => {
+    if (screen !== screenFromHash()) {
+      window.history.pushState(null, '', `#${screen}`);
+    }
+    setActiveScreenState(screen);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => {
+      setActiveScreenState(screenFromHash());
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // A workout in progress survives closing the app; offer to resume it.
+  const savedPlanId = readSavedSessionPlanId();
+  const resumablePlan = !activeWorkoutPlan && savedPlanId ? state.plans.find(p => p.id === savedPlanId) ?? null : null;
+
   const handleStartWorkout = (plan: WorkoutPlan) => {
     setActiveWorkoutPlan(plan);
+    window.scrollTo({ top: 0 });
   };
 
-  const handleFinishWorkout = () => {
+  const handleFinishWorkout = (saved: boolean) => {
     setActiveWorkoutPlan(null);
-    setActiveScreen('HISTORY');
+    if (saved) {
+      setActiveScreen('history');
+      toast(t('workout_saved_toast'));
+    }
   };
-  
+
   const handleOpenAiAssistant = (prompt?: string) => {
     setAiInitialPrompt(prompt);
     setShowAiAssistant(true);
-  }
-  
-  const handleCloseAiAssistant = () => {
-    setShowAiAssistant(false);
-    setAiInitialPrompt(undefined);
-  }
+  };
 
   const handleAiButtonClick = () => {
     if (state.profile?.is_pro) {
       handleOpenAiAssistant();
     } else {
-      alert(`${t('premium_feature_title')}\n\n${t('premium_feature_description')}`);
+      toast(`${t('premium_feature_title')}: ${t('premium_feature_description')}`, 'error');
     }
   };
 
-  const renderScreen = () => {
-    if (activeWorkoutPlan) {
-      return <WorkoutSession plan={activeWorkoutPlan} onFinish={handleFinishWorkout} />;
-    }
-    switch (activeScreen) {
-      case 'DASHBOARD':
-        return <Dashboard setActiveScreen={setActiveScreen} onStartWorkout={handleStartWorkout} />;
-      case 'PLANS':
-        return <PlansScreen onStartWorkout={handleStartWorkout} />;
-      case 'HISTORY':
-        return <HistoryScreen />;
-      case 'EXERCISES':
-        return <ExercisesScreen />;
-      case 'ANALYTICS':
-        return <AnalyticsScreen onOpenAiAssistant={handleOpenAiAssistant} />;
-      default:
-        return <Dashboard setActiveScreen={setActiveScreen} onStartWorkout={handleStartWorkout} />;
-    }
-  };
+  if (activeWorkoutPlan) {
+    return <WorkoutSession plan={activeWorkoutPlan} onFinish={handleFinishWorkout} />;
+  }
 
-  const navItems = [
-    { name: 'DASHBOARD', icon: Home, label: t('nav_home') },
-    { name: 'PLANS', icon: List, label: t('nav_plans') },
-    { name: 'HISTORY', icon: History, label: t('nav_history') },
-    { name: 'ANALYTICS', icon: TrendingUp, label: t('nav_analytics') },
-    { name: 'EXERCISES', icon: Dumbbell, label: t('nav_exercises') },
+  const navItems: { name: Screen; icon: React.ElementType; label: string }[] = [
+    { name: 'home', icon: Home, label: t('nav_home') },
+    { name: 'plans', icon: ClipboardList, label: t('nav_plans') },
+    { name: 'history', icon: CalendarDays, label: t('nav_history') },
+    { name: 'progress', icon: BarChart3, label: t('nav_analytics') },
+    { name: 'exercises', icon: Dumbbell, label: t('nav_exercises') },
   ];
 
-  return (
-    <div className="min-h-screen bg-slate-900 font-sans text-slate-100 flex flex-col md:flex-row">
-      {!activeWorkoutPlan && (
-        <>
-          <nav className="hidden md:flex md:flex-col md:w-64 bg-slate-950 p-4 border-r border-slate-800">
-            <div className="flex items-center justify-center mb-8">
-              <img src="/logo.png" alt="Gymratting Logo" className="w-16 h-16" />
-            </div>
-            <ul>
-              {navItems.map((item) => (
-                <li key={item.name}>
-                  <button
-                    onClick={() => setActiveScreen(item.name as Screen)}
-                    className={`w-full flex items-center p-3 my-1 rounded-lg transition-colors ${
-                      activeScreen === item.name
-                        ? 'bg-electric-blue-600 text-white'
-                        : 'hover:bg-slate-800'
-                    }`}
-                  >
-                    <item.icon className="w-5 h-5 mr-3" />
-                    <span>{item.label}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-slate-950 border-t border-slate-800 flex justify-around p-2 z-50">
-            {navItems.map((item) => (
-              <button
-                key={item.name}
-                onClick={() => setActiveScreen(item.name as Screen)}
-                className={`flex flex-col items-center p-2 rounded-lg transition-colors w-1/5 ${
-                  activeScreen === item.name
-                    ? 'text-electric-blue-500'
-                    : 'text-slate-400 hover:text-electric-blue-500'
-                }`}
-              >
-                <item.icon className="w-6 h-6" />
-                <span className="text-xs mt-1">{item.label}</span>
-              </button>
-            ))}
-          </nav>
-        </>
-      )}
+  const renderScreen = () => {
+    switch (activeScreen) {
+      case 'plans':
+        return <PlansScreen onStartWorkout={handleStartWorkout} />;
+      case 'history':
+        return <HistoryScreen />;
+      case 'exercises':
+        return <ExercisesScreen />;
+      case 'progress':
+        return <AnalyticsScreen onOpenAiAssistant={handleOpenAiAssistant} />;
+      default:
+        return <Dashboard setActiveScreen={setActiveScreen} onStartWorkout={handleStartWorkout} resumablePlan={resumablePlan} />;
+    }
+  };
 
-      <main className={`flex-1 transition-all duration-300 ${!activeWorkoutPlan ? 'pb-20 md:pb-0' : ''}`}>
+  return (
+    <div className="min-h-[100dvh] md:flex">
+      {/* Desktop side rail */}
+      <nav className="sticky top-0 hidden h-[100dvh] w-60 shrink-0 flex-col border-r border-line/60 bg-surface p-4 md:flex">
+        <div className="mb-8 flex items-center gap-3 px-2 pt-2">
+          <img src="/logo.png" alt="" className="h-10 w-10" />
+          <span className="font-display text-2xl font-bold uppercase tracking-tight">Gymratting</span>
+        </div>
+        {navItems.map(item => (
+          <button
+            key={item.name}
+            onClick={() => setActiveScreen(item.name)}
+            className={cx(
+              'my-0.5 flex h-11 items-center gap-3 rounded-xl px-3 text-[15px] font-semibold transition-colors',
+              activeScreen === item.name ? 'bg-accent text-accent-ink' : 'text-muted hover:bg-raised hover:text-ink',
+            )}
+          >
+            <item.icon className="h-5 w-5" />
+            {item.label}
+          </button>
+        ))}
+      </nav>
+
+      <main className="min-w-0 flex-1 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-10">
         {renderScreen()}
       </main>
 
-      {showAiAssistant && <AiAssistantModal onClose={handleCloseAiAssistant} initialPrompt={aiInitialPrompt} />}
-      
-      {!activeWorkoutPlan && isAiEnabled && (
-        <button 
+      {/* Phone tab bar */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line/60 bg-surface/95 backdrop-blur-md pb-safe md:hidden">
+        <div className="mx-auto flex max-w-lg">
+          {navItems.map(item => {
+            const active = activeScreen === item.name;
+            return (
+              <button
+                key={item.name}
+                onClick={() => setActiveScreen(item.name)}
+                aria-current={active ? 'page' : undefined}
+                className="flex h-16 flex-1 flex-col items-center justify-center gap-1"
+              >
+                <span className={cx(
+                  'flex h-8 w-14 items-center justify-center rounded-full transition-colors duration-200',
+                  active ? 'bg-accent text-accent-ink' : 'text-muted',
+                )}>
+                  <item.icon className="h-[20px] w-[20px]" strokeWidth={active ? 2.4 : 2} />
+                </span>
+                <span className={cx('text-[11px] font-semibold leading-none', active ? 'text-ink' : 'text-faint')}>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {showAiAssistant && (
+        <AiAssistantModal
+          onClose={() => { setShowAiAssistant(false); setAiInitialPrompt(undefined); }}
+          initialPrompt={aiInitialPrompt}
+        />
+      )}
+
+      {isAiEnabled && (
+        <button
           onClick={handleAiButtonClick}
-          className="fixed bottom-24 right-6 md:bottom-8 md:right-8 z-40 w-16 h-16 bg-electric-blue-600 rounded-full flex items-center justify-center text-white shadow-lg hover:bg-electric-blue-500 transition-transform transform hover:scale-110"
-          aria-label="Open AI Fitness Coach"
+          className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] right-4 z-40 flex h-14 w-14 items-center justify-center rounded-2xl bg-raised text-accent shadow-xl shadow-black/40 ring-1 ring-line transition-transform active:scale-90 md:bottom-8 md:right-8"
+          aria-label={t('ai_modal_title')}
         >
-          <Sparkles className="w-8 h-8" />
+          <Sparkles className="h-6 w-6" />
         </button>
       )}
     </div>

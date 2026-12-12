@@ -1,17 +1,20 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { WorkoutPlan, PerformedSet, PerformedExercise, PlanExercise, ExerciseType, Exercise } from '../types';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { WorkoutPlan, PerformedSet, PerformedExercise, PlanExercise, ExerciseType } from '../types';
 import { useFitness } from '../context/FitnessContext';
-import { ChevronLeft, ChevronRight, Check, History, Info, Edit, ArrowUp, ArrowDown, Replace, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Check, ListOrdered, ArrowUp, ArrowDown, Replace, Trash2, X, Plus, Minus, StickyNote, Flag } from 'lucide-react';
 import ExerciseSelectionModal from './ExerciseSelectionModal';
 import { useLanguage } from '../context/LanguageContext';
+import { Button, IconButton, Sheet, cx, useFeedback } from './ui';
+import { formatClock, formatDuration } from '../lib/format';
 
 interface WorkoutSessionProps {
   plan: WorkoutPlan;
-  onFinish: () => void;
+  /** saved = a workout was written to history. */
+  onFinish: (saved: boolean) => void;
 }
 
 type StrengthSessionSet = { weight: string; reps: string };
-type CardioSessionData = { minutes: string; seconds: string; distance: string; };
+type CardioSessionData = { minutes: string; seconds: string; distance: string };
 
 interface ActiveSessionState {
   planId: string;
@@ -25,80 +28,92 @@ interface ActiveSessionState {
 
 const SESSION_STORAGE_KEY = `gymratting_active_session`;
 
-const EditSessionModal: React.FC<{
-    exercises: PlanExercise[];
-    onReorder: (from: number, to: number) => void;
-    onRemove: (index: number) => void;
-    onStartReplace: (index: number) => void;
-    onClose: () => void;
-}> = ({ exercises, onReorder, onRemove, onStartReplace, onClose }) => {
-    const { state } = useFitness();
-    const { t } = useLanguage();
-    const getExerciseName = (id: string) => state.exercises.find(e => e.id === id)?.name || t('unknown_exercise');
+export const readSavedSessionPlanId = (): string | null => {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as ActiveSessionState).planId ?? null : null;
+  } catch {
+    return null;
+  }
+};
 
-    return (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-            <div className="bg-slate-800 rounded-lg shadow-xl p-6 w-full max-w-lg max-h-[90vh] flex flex-col">
-                <div className="flex justify-between items-center mb-4">
-                    <h2 className="text-2xl font-bold">{t('edit_session_title')}</h2>
-                    <button onClick={onClose} className="text-slate-400 hover:text-white"><X /></button>
-                </div>
-                <div className="flex-grow overflow-y-auto pr-2 -mr-2 space-y-2">
-                    {exercises.map((pe, index) => (
-                        <div key={`${pe.exerciseId}-${index}`} className="bg-slate-900 p-3 rounded-lg flex items-center justify-between">
-                            <span className="font-semibold text-white truncate">{index + 1}. {getExerciseName(pe.exerciseId)}</span>
-                            <div className="flex items-center space-x-1 flex-shrink-0">
-                                <button onClick={() => onReorder(index, index - 1)} disabled={index === 0} className="p-1.5 rounded-full hover:bg-slate-700 disabled:opacity-50"><ArrowUp size={16}/></button>
-                                <button onClick={() => onReorder(index, index + 1)} disabled={index === exercises.length - 1} className="p-1.5 rounded-full hover:bg-slate-700 disabled:opacity-50"><ArrowDown size={16}/></button>
-                                <button onClick={() => onStartReplace(index)} className="p-1.5 rounded-full hover:bg-slate-700 text-blue-400"><Replace size={16}/></button>
-                                <button onClick={() => onRemove(index)} className="p-1.5 rounded-full hover:bg-slate-700 text-red-400"><Trash2 size={16}/></button>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            </div>
-        </div>
-    );
+const emptySets = (count: number): StrengthSessionSet[] => Array.from({ length: count }, () => ({ weight: '', reps: '' }));
+const cardioDefaults = (duration = 0): CardioSessionData => ({ minutes: String(Math.floor(duration / 60)), seconds: String(duration % 60), distance: '' });
+
+const EditSessionSheet: React.FC<{
+  exercises: PlanExercise[];
+  currentIndex: number;
+  onReorder: (from: number, to: number) => void;
+  onRemove: (index: number) => void;
+  onStartReplace: (index: number) => void;
+  onAdd: () => void;
+  onJump: (index: number) => void;
+  onClose: () => void;
+}> = ({ exercises, currentIndex, onReorder, onRemove, onStartReplace, onAdd, onJump, onClose }) => {
+  const { state } = useFitness();
+  const { t } = useLanguage();
+  const getExerciseName = (id: string) => state.exercises.find(e => e.id === id)?.name || t('unknown_exercise');
+
+  return (
+    <Sheet title={t('edit_session_title')} onClose={onClose} size="lg"
+      footer={<Button variant="secondary" size="lg" block onClick={onAdd}><Plus className="h-5 w-5" />{t('add_exercise_button')}</Button>}
+    >
+      <ul className="space-y-2">
+        {exercises.map((pe, index) => (
+          <li key={`${pe.exerciseId}-${index}`} className={cx('flex items-center gap-1 rounded-2xl bg-raised py-1 pl-3 pr-1', index === currentIndex && 'ring-1 ring-accent')}>
+            <button onClick={() => { onJump(index); onClose(); }} className="flex min-w-0 flex-1 items-center gap-3 py-2 text-left">
+              <span className="w-5 shrink-0 font-display text-lg font-bold text-faint tabular">{index + 1}</span>
+              <span className="truncate font-semibold">{getExerciseName(pe.exerciseId)}</span>
+            </button>
+            <IconButton label="Su" onClick={() => onReorder(index, index - 1)} disabled={index === 0} className="h-10 w-10"><ArrowUp className="h-4 w-4" /></IconButton>
+            <IconButton label="Giù" onClick={() => onReorder(index, index + 1)} disabled={index === exercises.length - 1} className="h-10 w-10"><ArrowDown className="h-4 w-4" /></IconButton>
+            <IconButton label={t('replace_exercise_label')} onClick={() => onStartReplace(index)} className="h-10 w-10"><Replace className="h-4 w-4" /></IconButton>
+            <IconButton label={t('remove_label')} tone="danger" onClick={() => onRemove(index)} disabled={exercises.length === 1} className="h-10 w-10"><Trash2 className="h-4 w-4" /></IconButton>
+          </li>
+        ))}
+      </ul>
+    </Sheet>
+  );
 };
 
 const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
   const { state, addWorkoutToHistory } = useFitness();
   const { t, tCategory } = useLanguage();
+  const { confirm } = useFeedback();
 
   const [sessionState, setSessionState] = useState<ActiveSessionState>(() => {
     try {
-        const savedSessionJSON = localStorage.getItem(SESSION_STORAGE_KEY);
-        if (savedSessionJSON) {
-            const savedSession = JSON.parse(savedSessionJSON) as ActiveSessionState;
-            if (savedSession.planId === plan.id) {
-                return savedSession;
-            }
+      const savedSessionJSON = localStorage.getItem(SESSION_STORAGE_KEY);
+      if (savedSessionJSON) {
+        const savedSession = JSON.parse(savedSessionJSON) as ActiveSessionState;
+        if (savedSession.planId === plan.id) {
+          return savedSession;
         }
+      }
     } catch (e) {
-        console.error("Failed to load saved session:", e);
-        localStorage.removeItem(SESSION_STORAGE_KEY);
+      console.error('Failed to load saved session:', e);
+      localStorage.removeItem(SESSION_STORAGE_KEY);
     }
 
     const initialStrengthData: Record<string, StrengthSessionSet[]> = {};
     const initialCardioData: Record<string, CardioSessionData> = {};
     plan.exercises.forEach(pe => {
-        const exercise = state.exercises.find(ex => ex.id === pe.exerciseId);
-        if (exercise?.exerciseType === ExerciseType.STRENGTH) {
-            const totalSets = (pe.numberOfSets || 3) + (pe.numberOfWarmupSets || 0);
-            initialStrengthData[pe.exerciseId] = Array(totalSets).fill({ weight: '', reps: '' });
-        } else if (exercise?.exerciseType === ExerciseType.CARDIO) {
-            initialCardioData[pe.exerciseId] = { minutes: String(Math.floor((pe.duration || 0) / 60)), seconds: String((pe.duration || 0) % 60), distance: '' };
-        }
+      const exercise = state.exercises.find(ex => ex.id === pe.exerciseId);
+      if (exercise?.exerciseType === ExerciseType.STRENGTH) {
+        initialStrengthData[pe.exerciseId] = emptySets((pe.numberOfSets || 3) + (pe.numberOfWarmupSets || 0));
+      } else if (exercise?.exerciseType === ExerciseType.CARDIO) {
+        initialCardioData[pe.exerciseId] = cardioDefaults(pe.duration);
+      }
     });
 
     return {
-        planId: plan.id,
-        sessionExercises: plan.exercises,
-        currentExerciseIndex: 0,
-        strengthSessionData: initialStrengthData,
-        cardioSessionData: initialCardioData,
-        sessionNotes: {},
-        startTime: Date.now(),
+      planId: plan.id,
+      sessionExercises: plan.exercises,
+      currentExerciseIndex: 0,
+      strengthSessionData: initialStrengthData,
+      cardioSessionData: initialCardioData,
+      sessionNotes: {},
+      startTime: Date.now(),
     };
   });
 
@@ -106,377 +121,524 @@ const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
 
   useEffect(() => {
     try {
-        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sessionState));
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sessionState));
     } catch (e) {
-        console.error("Failed to save session state:", e);
+      console.error('Failed to save session state:', e);
     }
   }, [sessionState]);
 
   const [elapsedTime, setElapsedTime] = useState(0);
   const [isEditingSession, setIsEditingSession] = useState(false);
-  const [isSelectingExercise, setIsSelectingExercise] = useState(false);
-  const [exerciseToReplaceIndex, setExerciseToReplaceIndex] = useState<number | null>(null);
-  
+  const [selectingFor, setSelectingFor] = useState<{ mode: 'replace'; index: number } | { mode: 'add' } | null>(null);
+  const [showFinish, setShowFinish] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
+  const chipRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
   const currentPlanExercise = sessionExercises[currentExerciseIndex];
-  const currentExercise = useMemo(() => 
-    state.exercises.find(ex => ex.id === currentPlanExercise?.exerciseId),
-    [state.exercises, currentPlanExercise]
+  const currentExercise = useMemo(
+    () => state.exercises.find(ex => ex.id === currentPlanExercise?.exerciseId),
+    [state.exercises, currentPlanExercise],
   );
-  
-  const getPreviousPerformance = (exerciseId: string): PerformedExercise | null => {
+
+  const previousPerformance = useMemo((): PerformedExercise | null => {
+    if (!currentExercise) return null;
     for (const workout of state.history) {
-      const performed = workout.exercises.find(e => e.exerciseId === exerciseId);
-      if (performed && (performed.sets || performed.cardioPerformance)) {
-        return performed;
-      }
+      const performed = workout.exercises.find(e => e.exerciseId === currentExercise.id);
+      if (performed && (performed.sets || performed.cardioPerformance)) return performed;
     }
     return null;
-  };
-  
-  const previousPerformance = useMemo(() => 
-    currentExercise ? getPreviousPerformance(currentExercise.id) : null,
-    [currentExercise, state.history]
-  );
-  
-  const handleStrengthChange = (exerciseId: string, setIndex: number, field: 'weight' | 'reps', value: string) => {
+  }, [currentExercise, state.history]);
+
+  // Keep the current exercise chip visible.
+  useEffect(() => {
+    chipRefs.current[currentExerciseIndex]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    setShowNotes(false);
+    window.scrollTo({ top: 0 });
+  }, [currentExerciseIndex]);
+
+  useEffect(() => {
+    const tick = () => setElapsedTime(Math.max(0, Math.floor((Date.now() - startTime) / 1000)));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [startTime]);
+
+  const setIndex = (index: number) =>
+    setSessionState(s => ({ ...s, currentExerciseIndex: Math.min(Math.max(0, index), s.sessionExercises.length - 1) }));
+
+  const handleStrengthChange = (exerciseId: string, setIdx: number, field: 'weight' | 'reps', value: string) => {
     setSessionState(current => {
-        const exerciseSets = [...(current.strengthSessionData[exerciseId] || [])];
-        exerciseSets[setIndex] = { ...exerciseSets[setIndex], [field]: value };
-        
-        const newStrengthData = {
-            ...current.strengthSessionData,
-            [exerciseId]: exerciseSets
-        };
-        return { ...current, strengthSessionData: newStrengthData };
+      const exerciseSets = [...(current.strengthSessionData[exerciseId] || [])];
+      exerciseSets[setIdx] = { ...exerciseSets[setIdx], [field]: value.replace(',', '.') };
+      return { ...current, strengthSessionData: { ...current.strengthSessionData, [exerciseId]: exerciseSets } };
     });
   };
-  
+
+  const changeSetCount = (exerciseId: string, delta: 1 | -1) => {
+    setSessionState(current => {
+      const exerciseSets = [...(current.strengthSessionData[exerciseId] || [])];
+      if (delta === 1) {
+        const last = exerciseSets[exerciseSets.length - 1];
+        exerciseSets.push({ weight: last?.weight || '', reps: '' });
+      } else if (exerciseSets.length > 1) {
+        exerciseSets.pop();
+      }
+      return { ...current, strengthSessionData: { ...current.strengthSessionData, [exerciseId]: exerciseSets } };
+    });
+  };
+
+  /** Fill an empty set with what was done last time (or the set above). */
+  const fillSet = (exerciseId: string, setIdx: number) => {
+    const sets = strengthSessionData[exerciseId] || [];
+    const set = sets[setIdx];
+    if (set?.reps) {
+      handleStrengthChange(exerciseId, setIdx, 'reps', '');
+      return;
+    }
+    const prev = previousPerformance?.sets?.[setIdx];
+    const above = sets[setIdx - 1];
+    const weight = set?.weight || (prev ? String(prev.weight) : above?.weight || '');
+    const reps = prev ? String(prev.reps) : above?.reps || '';
+    if (!reps) return;
+    setSessionState(current => {
+      const exerciseSets = [...(current.strengthSessionData[exerciseId] || [])];
+      exerciseSets[setIdx] = { weight, reps };
+      return { ...current, strengthSessionData: { ...current.strengthSessionData, [exerciseId]: exerciseSets } };
+    });
+  };
+
   const handleCardioChange = (exerciseId: string, field: keyof CardioSessionData, value: string) => {
     setSessionState(current => ({
-        ...current,
-        cardioSessionData: {
-            ...current.cardioSessionData,
-            [exerciseId]: { ...(current.cardioSessionData[exerciseId] || { minutes: '', seconds: '', distance: '' }), [field]: value }
-        }
+      ...current,
+      cardioSessionData: {
+        ...current.cardioSessionData,
+        [exerciseId]: { ...(current.cardioSessionData[exerciseId] || { minutes: '', seconds: '', distance: '' }), [field]: value.replace(',', '.') },
+      },
     }));
-  }
+  };
 
   const handleNoteChange = (exerciseId: string, text: string) => {
-    setSessionState(current => ({
-        ...current,
-        sessionNotes: { ...current.sessionNotes, [exerciseId]: text }
-    }));
-  }
+    setSessionState(current => ({ ...current, sessionNotes: { ...current.sessionNotes, [exerciseId]: text } }));
+  };
 
-  const handleFinishWorkout = async () => {
-    const totalWorkoutDuration = Math.floor((Date.now() - startTime) / 1000);
-
-    const performedExercises: PerformedExercise[] = sessionExercises.map((planEx): PerformedExercise | null => {
+  const buildPerformedExercises = (): PerformedExercise[] =>
+    sessionExercises
+      .map((planEx): PerformedExercise | null => {
         const exercise = state.exercises.find(ex => ex.id === planEx.exerciseId);
         const notes = sessionNotes[planEx.exerciseId];
-        
+
         if (exercise?.exerciseType === ExerciseType.STRENGTH) {
-            const setsData = strengthSessionData[planEx.exerciseId] || [];
-            const warmupSetsCount = planEx.numberOfWarmupSets || 0;
-            const performedSets: PerformedSet[] = setsData
-              .map((s, index) => ({ 
-                  weight: parseFloat(s.weight) || 0, 
-                  reps: parseInt(s.reps, 10) || 0,
-                  isWarmup: index < warmupSetsCount,
-              }))
-              .filter(s => s.reps > 0);
-            return (performedSets.length > 0 || notes) ? { exerciseId: planEx.exerciseId, sets: performedSets, notes } : null;
+          const setsData = strengthSessionData[planEx.exerciseId] || [];
+          const warmupSetsCount = planEx.numberOfWarmupSets || 0;
+          const performedSets: PerformedSet[] = setsData
+            .map((s, index) => ({
+              weight: parseFloat(s.weight) || 0,
+              reps: parseInt(s.reps, 10) || 0,
+              isWarmup: index < warmupSetsCount,
+            }))
+            .filter(s => s.reps > 0);
+          return performedSets.length > 0 || notes ? { exerciseId: planEx.exerciseId, sets: performedSets, notes } : null;
         }
         if (exercise?.exerciseType === ExerciseType.CARDIO) {
-            const cardioData = cardioSessionData[planEx.exerciseId];
-            const totalSeconds = (parseInt(cardioData?.minutes, 10) || 0) * 60 + (parseInt(cardioData?.seconds, 10) || 0);
-            if (totalSeconds > 0 || notes) {
-              return {
-                exerciseId: planEx.exerciseId,
-                cardioPerformance: { duration: totalSeconds, distance: parseFloat(cardioData.distance) || undefined },
-                notes
-              };
-            }
+          const cardioData = cardioSessionData[planEx.exerciseId];
+          const totalSeconds = (parseInt(cardioData?.minutes, 10) || 0) * 60 + (parseInt(cardioData?.seconds, 10) || 0);
+          if (totalSeconds > 0 || notes) {
+            return {
+              exerciseId: planEx.exerciseId,
+              cardioPerformance: { duration: totalSeconds, distance: parseFloat(cardioData.distance) || undefined },
+              notes,
+            };
+          }
         }
         return null;
-      }).filter((ex): ex is PerformedExercise => ex !== null);
-      
+      })
+      .filter((ex): ex is PerformedExercise => ex !== null);
+
+  const performedNow = buildPerformedExercises();
+  const completedSets = performedNow.reduce((acc, e) => acc + (e.sets?.filter(s => !s.isWarmup).length || 0), 0);
+
+  const handleSaveWorkout = async () => {
+    setIsSaving(true);
+    const performedExercises = buildPerformedExercises();
     if (performedExercises.length > 0) {
-      const newHistoryItem = {
+      await addWorkoutToHistory({
         planId: plan.id,
         planName: plan.name,
         date: new Date().toISOString(),
-        duration: totalWorkoutDuration,
+        duration: Math.floor((Date.now() - startTime) / 1000),
         exercises: performedExercises,
-      };
-      await addWorkoutToHistory(newHistoryItem);
+      });
     }
     localStorage.removeItem(SESSION_STORAGE_KEY);
-    onFinish();
+    onFinish(performedExercises.length > 0);
   };
-  
-  const formatDuration = (totalSeconds: number) => {
-    if (!totalSeconds) return '0m 0s';
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes}m ${seconds}s`;
-  }
+
+  const handleDiscardWorkout = async () => {
+    setShowFinish(false);
+    const ok = await confirm({
+      title: t('discard_workout_title'),
+      message: t('discard_workout_message'),
+      confirmLabel: t('discard_workout_button'),
+      cancelLabel: t('cancel_button'),
+      danger: true,
+    });
+    if (ok) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      onFinish(false);
+    }
+  };
 
   const handleReorderExercise = (fromIndex: number, toIndex: number) => {
     if (toIndex < 0 || toIndex >= sessionExercises.length) return;
     setSessionState(current => {
-        const newList = [...current.sessionExercises];
-        const [movedItem] = newList.splice(fromIndex, 1);
-        newList.splice(toIndex, 0, movedItem);
-        
-        let newCurrentIndex = current.currentExerciseIndex;
-        if (newCurrentIndex === fromIndex) {
-            newCurrentIndex = toIndex;
-        } else if (newCurrentIndex > fromIndex && newCurrentIndex <= toIndex) {
-            newCurrentIndex = newCurrentIndex - 1;
-        } else if (newCurrentIndex < fromIndex && newCurrentIndex >= toIndex) {
-            newCurrentIndex = newCurrentIndex + 1;
-        }
+      const newList = [...current.sessionExercises];
+      const [movedItem] = newList.splice(fromIndex, 1);
+      newList.splice(toIndex, 0, movedItem);
 
-        return {
-            ...current,
-            sessionExercises: newList,
-            currentExerciseIndex: newCurrentIndex,
-        };
+      let newCurrentIndex = current.currentExerciseIndex;
+      if (newCurrentIndex === fromIndex) newCurrentIndex = toIndex;
+      else if (newCurrentIndex > fromIndex && newCurrentIndex <= toIndex) newCurrentIndex -= 1;
+      else if (newCurrentIndex < fromIndex && newCurrentIndex >= toIndex) newCurrentIndex += 1;
+
+      return { ...current, sessionExercises: newList, currentExerciseIndex: newCurrentIndex };
     });
   };
 
   const handleRemoveExercise = (indexToRemove: number) => {
     setSessionState(current => {
-        const exerciseToRemove = current.sessionExercises[indexToRemove];
-        const newSessionExercises = current.sessionExercises.filter((_, i) => i !== indexToRemove);
-        
-        const newStrengthData = { ...current.strengthSessionData };
-        delete newStrengthData[exerciseToRemove.exerciseId];
-        
-        const newCardioData = { ...current.cardioSessionData };
-        delete newCardioData[exerciseToRemove.exerciseId];
-        
-        const newNotes = { ...current.sessionNotes };
-        delete newNotes[exerciseToRemove.exerciseId];
+      if (current.sessionExercises.length <= 1) return current;
+      const exerciseToRemove = current.sessionExercises[indexToRemove];
+      const newStrengthData = { ...current.strengthSessionData };
+      const newCardioData = { ...current.cardioSessionData };
+      const newNotes = { ...current.sessionNotes };
+      delete newStrengthData[exerciseToRemove.exerciseId];
+      delete newCardioData[exerciseToRemove.exerciseId];
+      delete newNotes[exerciseToRemove.exerciseId];
 
-        const newIndex = current.currentExerciseIndex >= indexToRemove 
-            ? Math.max(0, current.currentExerciseIndex - 1)
-            : current.currentExerciseIndex;
-        
-        return {
-            ...current,
-            sessionExercises: newSessionExercises,
-            strengthSessionData: newStrengthData,
-            cardioSessionData: newCardioData,
-            sessionNotes: newNotes,
-            currentExerciseIndex: newIndex,
-        };
+      const newIndex = current.currentExerciseIndex >= indexToRemove
+        ? Math.max(0, current.currentExerciseIndex - 1)
+        : current.currentExerciseIndex;
+
+      return {
+        ...current,
+        sessionExercises: current.sessionExercises.filter((_, i) => i !== indexToRemove),
+        strengthSessionData: newStrengthData,
+        cardioSessionData: newCardioData,
+        sessionNotes: newNotes,
+        currentExerciseIndex: newIndex,
+      };
     });
   };
-  
-  const handleStartReplaceExercise = (index: number) => {
-    setExerciseToReplaceIndex(index);
-    setIsEditingSession(false);
-    setIsSelectingExercise(true);
-  };
-  
-  const handleSelectReplacement = (newExerciseId: string) => {
-    if (exerciseToReplaceIndex !== null) {
-      const exercise = state.exercises.find(e => e.id === newExerciseId);
-      if (exercise) {
-        const newPlanExercise: PlanExercise = { exerciseId: newExerciseId };
-        if (exercise.exerciseType === ExerciseType.STRENGTH) {
-          newPlanExercise.numberOfSets = 3;
-          newPlanExercise.repRange = '8-12';
-        } else {
-          newPlanExercise.duration = 600;
-        }
-        
-        setSessionState(current => {
-            const exerciseToReplace = current.sessionExercises[exerciseToReplaceIndex];
-            const newSessionExercises = [...current.sessionExercises];
-            newSessionExercises[exerciseToReplaceIndex] = newPlanExercise;
 
-            const newStrengthData = { ...current.strengthSessionData };
-            const newCardioData = { ...current.cardioSessionData };
-            const newNotes = { ...current.sessionNotes };
+  const handleSelectExercise = (newExerciseId: string) => {
+    const exercise = state.exercises.find(e => e.id === newExerciseId);
+    const target = selectingFor;
+    setSelectingFor(null);
+    if (!exercise || !target) return;
 
-            delete newStrengthData[exerciseToReplace.exerciseId];
-            delete newCardioData[exerciseToReplace.exerciseId];
-            delete newNotes[exerciseToReplace.exerciseId];
-
-            if (exercise.exerciseType === ExerciseType.STRENGTH) {
-                const totalSets = (newPlanExercise.numberOfSets || 3) + (newPlanExercise.numberOfWarmupSets || 0);
-                newStrengthData[newExerciseId] = Array(totalSets).fill({ weight: '', reps: '' });
-            } else {
-                newCardioData[newExerciseId] = { minutes: String(Math.floor((newPlanExercise.duration || 0) / 60)), seconds: String((newPlanExercise.duration || 0) % 60), distance: '' };
-            }
-            
-            return {
-                ...current,
-                sessionExercises: newSessionExercises,
-                strengthSessionData: newStrengthData,
-                cardioSessionData: newCardioData,
-                sessionNotes: newNotes,
-            };
-        });
-      }
+    const newPlanExercise: PlanExercise = { exerciseId: newExerciseId };
+    if (exercise.exerciseType === ExerciseType.STRENGTH) {
+      newPlanExercise.numberOfSets = 3;
+      newPlanExercise.repRange = '8-12';
+    } else {
+      newPlanExercise.duration = 600;
     }
-    setIsSelectingExercise(false);
-    setExerciseToReplaceIndex(null);
+
+    setSessionState(current => {
+      const newSessionExercises = [...current.sessionExercises];
+      const newStrengthData = { ...current.strengthSessionData };
+      const newCardioData = { ...current.cardioSessionData };
+      const newNotes = { ...current.sessionNotes };
+      let newIndex = current.currentExerciseIndex;
+
+      if (target.mode === 'replace') {
+        const replaced = current.sessionExercises[target.index];
+        newSessionExercises[target.index] = newPlanExercise;
+        delete newStrengthData[replaced.exerciseId];
+        delete newCardioData[replaced.exerciseId];
+        delete newNotes[replaced.exerciseId];
+      } else {
+        newSessionExercises.push(newPlanExercise);
+        newIndex = newSessionExercises.length - 1;
+      }
+
+      if (exercise.exerciseType === ExerciseType.STRENGTH) {
+        newStrengthData[newExerciseId] = newStrengthData[newExerciseId] || emptySets(3);
+      } else {
+        newCardioData[newExerciseId] = newCardioData[newExerciseId] || cardioDefaults(newPlanExercise.duration);
+      }
+
+      return {
+        ...current,
+        sessionExercises: newSessionExercises,
+        strengthSessionData: newStrengthData,
+        cardioSessionData: newCardioData,
+        sessionNotes: newNotes,
+        currentExerciseIndex: newIndex,
+      };
+    });
   };
 
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const elapsed = Math.floor((Date.now() - startTime) / 1000);
-      setElapsedTime(elapsed > 0 ? elapsed : 0);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [startTime]);
-
-  const formatTime = (totalSeconds: number) => {
-    const hours = Math.floor(totalSeconds / 3600).toString().padStart(2, '0');
-    const minutes = Math.floor((totalSeconds % 3600) / 60).toString().padStart(2, '0');
-    const seconds = (totalSeconds % 60).toString().padStart(2, '0');
-    return `${hours}:${minutes}:${seconds}`;
+  const isExerciseDone = (pe: PlanExercise) => {
+    const sets = strengthSessionData[pe.exerciseId];
+    if (sets) return sets.some(s => parseInt(s.reps, 10) > 0);
+    // Cardio time is pre-filled from the plan, so only an entered distance marks it done.
+    return !!cardioSessionData[pe.exerciseId]?.distance;
   };
-  
+
   if (!currentExercise || !currentPlanExercise) {
-    return <div className="p-4 text-center">{t('loading')}</div>;
+    return <div className="flex min-h-[100dvh] items-center justify-center text-muted">{t('loading')}</div>;
   }
 
   const currentSets = strengthSessionData[currentExercise.id] || [];
   const currentCardio = cardioSessionData[currentExercise.id] || { minutes: '', seconds: '', distance: '' };
   const numberOfWarmupSets = currentPlanExercise.numberOfWarmupSets || 0;
-  
+  const isLast = currentExerciseIndex === sessionExercises.length - 1;
+  const nextExerciseName = !isLast
+    ? state.exercises.find(e => e.id === sessionExercises[currentExerciseIndex + 1].exerciseId)?.name
+    : undefined;
+  const isStrength = currentExercise.exerciseType === ExerciseType.STRENGTH;
+  const note = sessionNotes[currentExercise.id] || '';
+
+  const target = isStrength
+    ? [
+        numberOfWarmupSets > 0 && t('target_warmup', { count: numberOfWarmupSets }),
+        `${currentPlanExercise.numberOfSets || currentSets.length - numberOfWarmupSets} × ${currentPlanExercise.repRange || '–'}`,
+        currentPlanExercise.targetWeight && `${currentPlanExercise.targetWeight} kg`,
+      ].filter(Boolean).join(' · ')
+    : formatDuration(currentPlanExercise.duration || 0);
+
+  const numberInput =
+    'h-12 w-full min-w-0 rounded-xl bg-raised text-center text-lg font-semibold tabular text-ink placeholder:text-faint/70 outline-none border border-transparent focus:border-accent transition-colors';
+
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col p-4 md:p-6 text-white">
+    <div className="min-h-[100dvh] pb-[calc(6rem+env(safe-area-inset-bottom))]">
       {isEditingSession && (
-        <EditSessionModal
-            exercises={sessionExercises}
-            onReorder={handleReorderExercise}
-            onRemove={handleRemoveExercise}
-            onStartReplace={handleStartReplaceExercise}
-            onClose={() => setIsEditingSession(false)}
+        <EditSessionSheet
+          exercises={sessionExercises}
+          currentIndex={currentExerciseIndex}
+          onReorder={handleReorderExercise}
+          onRemove={handleRemoveExercise}
+          onStartReplace={index => { setIsEditingSession(false); setSelectingFor({ mode: 'replace', index }); }}
+          onAdd={() => { setIsEditingSession(false); setSelectingFor({ mode: 'add' }); }}
+          onJump={setIndex}
+          onClose={() => setIsEditingSession(false)}
         />
       )}
-      {isSelectingExercise && (
-        <ExerciseSelectionModal
-            onSelect={handleSelectReplacement}
-            onCancel={() => { setIsSelectingExercise(false); setExerciseToReplaceIndex(null); }}
-        />
+      {selectingFor && <ExerciseSelectionModal onSelect={handleSelectExercise} onCancel={() => setSelectingFor(null)} />}
+
+      {showFinish && (
+        <Sheet onClose={() => setShowFinish(false)}>
+          <div className="pt-4 text-center">
+            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent text-accent-ink"><Flag className="h-7 w-7" /></div>
+            <h2 className="font-display text-3xl font-bold uppercase tracking-tight">{t('finish_workout_title')}</h2>
+            <p className="mt-1 text-sm text-muted">
+              {t('finish_workout_summary', { exercises: performedNow.length, sets: completedSets, time: formatClock(elapsedTime) })}
+            </p>
+            {performedNow.length === 0 && <p className="mt-3 text-sm text-warmup">{t('finish_workout_empty')}</p>}
+          </div>
+          <div className="mt-6 grid gap-2">
+            <Button size="lg" block onClick={handleSaveWorkout} disabled={isSaving || performedNow.length === 0}>
+              <Check className="h-5 w-5" />{t('save_workout_button')}
+            </Button>
+            <Button size="lg" variant="secondary" block onClick={() => setShowFinish(false)}>{t('keep_training_button')}</Button>
+            <Button size="lg" variant="ghost" block className="!text-danger" onClick={handleDiscardWorkout}>{t('discard_workout_button')}</Button>
+          </div>
+        </Sheet>
       )}
 
       {/* Header */}
-      <div className="flex justify-between items-center mb-4 flex-shrink-0">
-        <div>
-            <h1 className="text-2xl md:text-3xl font-bold truncate">{plan.name}</h1>
-            <div className="flex items-center space-x-4">
-                <p className="text-slate-400 font-mono text-lg">{formatTime(elapsedTime)}</p>
-            </div>
+      <header className="sticky top-0 z-30 border-b border-line/60 bg-bg/95 backdrop-blur-md pt-safe">
+        <div className="flex items-center gap-1 px-2 py-2">
+          <IconButton label={t('pause_workout_label')} onClick={() => onFinish(false)}><X className="h-5 w-5" /></IconButton>
+          <div className="min-w-0 flex-1 text-center">
+            <p className="truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted">{plan.name}</p>
+            <p className="font-display text-2xl font-bold leading-none tabular">{formatClock(elapsedTime)}</p>
+          </div>
+          <IconButton label={t('edit_session_title')} onClick={() => setIsEditingSession(true)}><ListOrdered className="h-5 w-5" /></IconButton>
+          <Button size="sm" onClick={() => setShowFinish(true)} className="mr-1">{t('workout_session_finish_button')}</Button>
         </div>
-        <button onClick={handleFinishWorkout} className="px-4 py-2 bg-red-600 font-bold rounded-lg hover:bg-red-500 transition-colors">{t('workout_session_finish_button')}</button>
-      </div>
 
-      {/* Progress Bar */}
-      <div className="w-full bg-slate-700 rounded-full h-2.5 mb-4">
-        <div className="bg-electric-blue-600 h-2.5 rounded-full" style={{ width: `${((currentExerciseIndex + 1) / sessionExercises.length) * 100}%` }}></div>
-      </div>
-      
-      <div className="flex-grow overflow-y-auto pr-2 -mr-2">
-        {/* Exercise Info */}
-        <div className="text-center mb-4">
-            <h2 className="text-3xl md:text-4xl font-bold text-electric-blue-400">{currentExercise.name}</h2>
-            <p className="text-slate-400">{tCategory(currentExercise.category)}</p>
+        {/* Exercise strip */}
+        <div className="no-scrollbar flex gap-2 overflow-x-auto px-3 pb-3">
+          {sessionExercises.map((pe, i) => {
+            const name = state.exercises.find(e => e.id === pe.exerciseId)?.name || '?';
+            const done = isExerciseDone(pe);
+            const active = i === currentExerciseIndex;
+            return (
+              <button
+                key={`${pe.exerciseId}-${i}`}
+                ref={el => { chipRefs.current[i] = el; }}
+                onClick={() => setIndex(i)}
+                className={cx(
+                  'flex h-9 max-w-[11rem] shrink-0 items-center gap-1.5 rounded-full pl-1.5 pr-3 text-sm font-semibold transition-colors',
+                  active ? 'bg-ink text-bg' : 'bg-raised text-muted',
+                )}
+              >
+                <span className={cx(
+                  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+                  done ? 'bg-accent text-accent-ink' : active ? 'bg-bg/15' : 'bg-bg/60',
+                )}>
+                  {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : i + 1}
+                </span>
+                <span className="truncate">{name}</span>
+              </button>
+            );
+          })}
         </div>
-        
-        {/* Plan Details */}
-        <div className="bg-slate-800 p-3 rounded-lg mb-4 border border-slate-700">
-            <h3 className="flex items-center text-sm font-semibold text-slate-300 mb-2"><Info size={14} className="mr-2"/> {t('workout_session_plan_details_title')}</h3>
-            {currentExercise.exerciseType === ExerciseType.STRENGTH && (
-                (currentPlanExercise.numberOfWarmupSets || 0) > 0 ?
-                    <p className="text-sm text-slate-300">{t('workout_session_plan_details_strength_with_warmup', { warmups: currentPlanExercise.numberOfWarmupSets, sets: currentPlanExercise.numberOfSets, reps: currentPlanExercise.repRange })}</p> :
-                    <p className="text-sm text-slate-300">{t('workout_session_plan_details_strength', { sets: currentPlanExercise.numberOfSets, reps: currentPlanExercise.repRange })}</p>
+      </header>
+
+      <div className="mx-auto max-w-xl px-4 pt-5">
+        {/* Exercise title */}
+        <div className="mb-4">
+          <p className={cx('text-xs font-bold uppercase tracking-[0.14em]', isStrength ? 'text-accent' : 'text-cardio')}>
+            {tCategory(currentExercise.category)} · {currentExerciseIndex + 1}/{sessionExercises.length}
+          </p>
+          <h1 className="mt-1 font-display text-4xl font-bold uppercase leading-[0.95] tracking-tight">{currentExercise.name}</h1>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="rounded-lg bg-raised px-2.5 py-1 text-sm font-semibold tabular">{target}</span>
+            {previousPerformance && !isStrength && previousPerformance.cardioPerformance && (
+              <span className="rounded-lg bg-raised px-2.5 py-1 text-sm text-muted tabular">
+                {t('workout_session_previous_performance_title')}: {formatDuration(previousPerformance.cardioPerformance.duration)}
+                {previousPerformance.cardioPerformance.distance ? ` · ${previousPerformance.cardioPerformance.distance} km` : ''}
+              </span>
             )}
-            {currentExercise.exerciseType === ExerciseType.CARDIO && <p className="text-sm text-slate-300">{t('workout_session_plan_details_cardio', { duration: formatDuration(currentPlanExercise.duration || 0) })}</p>}
-            {currentPlanExercise.notes && <p className="text-xs italic text-slate-400 mt-1">{currentPlanExercise.notes}</p>}
+          </div>
+          {currentPlanExercise.notes && (
+            <p className="mt-3 rounded-xl border border-line/60 bg-surface px-3 py-2.5 text-sm text-muted">{currentPlanExercise.notes}</p>
+          )}
         </div>
 
-        {/* Live Input */}
-        <div className="bg-slate-900 p-4 rounded-lg">
-          {currentExercise.exerciseType === ExerciseType.STRENGTH && (
-            <div className="space-y-4">
-              {currentSets.map((set, setIndex) => {
-                const prevSet = previousPerformance?.sets?.[setIndex];
+        {/* Sets */}
+        {isStrength && (
+          <div>
+            <div className="mb-2 grid grid-cols-[2.75rem_1fr_1fr_2.75rem] items-center gap-2 px-1 text-[11px] font-bold uppercase tracking-wider text-faint">
+              <span>{t('table_header_set')}</span>
+              <span className="text-center">kg</span>
+              <span className="text-center">{t('table_header_reps')}</span>
+              <span />
+            </div>
+            <div className="space-y-2">
+              {currentSets.map((set, setIdx) => {
+                const isWarmup = setIdx < numberOfWarmupSets;
+                const prevSet = previousPerformance?.sets?.[setIdx];
+                const done = parseInt(set.reps, 10) > 0;
+                const label = isWarmup ? `${t('warmup_short')}${setIdx + 1}` : String(setIdx - numberOfWarmupSets + 1);
                 return (
-                  <div key={setIndex}>
-                    <div className="grid grid-cols-3 gap-2 items-center">
-                      <span className={`font-bold ${setIndex < numberOfWarmupSets ? 'text-yellow-400' : 'text-slate-300'}`}>
-                        {setIndex < numberOfWarmupSets 
-                            ? `${t('warmup_set_label')} ${setIndex + 1}`
-                            : `${t('table_header_set')} ${setIndex - numberOfWarmupSets + 1}`
-                        }
-                      </span>
-                      <input type="number" placeholder="kg" value={set.weight} onChange={e => handleStrengthChange(currentExercise.id, setIndex, 'weight', e.target.value)} className="w-full bg-slate-700 p-2 rounded-md text-center" />
-                      <input type="number" placeholder={t('table_header_reps')} value={set.reps} onChange={e => handleStrengthChange(currentExercise.id, setIndex, 'reps', e.target.value)} className="w-full bg-slate-700 p-2 rounded-md text-center" />
-                    </div>
-                    {prevSet && (
-                        <p className="text-right text-xs text-slate-400 mt-1 pr-1 font-mono">
-                           {t('workout_session_previous_performance_title')}: {prevSet.weight}kg x {prevSet.reps} reps
-                        </p>
-                    )}
+                  <div key={setIdx} className={cx('grid grid-cols-[2.75rem_1fr_1fr_2.75rem] items-center gap-2 rounded-2xl p-1 transition-colors', done && 'bg-accent/[0.07]')}>
+                    <span className={cx(
+                      'flex h-12 items-center justify-center rounded-xl font-display text-xl font-bold',
+                      isWarmup ? 'text-warmup' : 'text-ink',
+                    )}>
+                      {label}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      enterKeyHint="next"
+                      aria-label={`kg ${label}`}
+                      placeholder={prevSet ? String(prevSet.weight) : '–'}
+                      value={set.weight}
+                      onFocus={e => e.currentTarget.select()}
+                      onChange={e => handleStrengthChange(currentExercise.id, setIdx, 'weight', e.target.value)}
+                      className={numberInput}
+                    />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      enterKeyHint="done"
+                      aria-label={`${t('table_header_reps')} ${label}`}
+                      placeholder={prevSet ? String(prevSet.reps) : '–'}
+                      value={set.reps}
+                      onFocus={e => e.currentTarget.select()}
+                      onChange={e => handleStrengthChange(currentExercise.id, setIdx, 'reps', e.target.value.replace(/\D/g, ''))}
+                      className={numberInput}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fillSet(currentExercise.id, setIdx)}
+                      aria-label={done ? t('set_undo_label') : t('set_complete_label')}
+                      className={cx(
+                        'flex h-12 w-full items-center justify-center rounded-xl transition-[background-color,transform] active:scale-90',
+                        done ? 'bg-accent text-accent-ink' : 'bg-raised text-faint',
+                      )}
+                    >
+                      <Check className="h-5 w-5" strokeWidth={3} />
+                    </button>
                   </div>
-                )
+                );
               })}
             </div>
-          )}
-          {currentExercise.exerciseType === ExerciseType.CARDIO && (
-            <div className="space-y-3">
-               {previousPerformance?.cardioPerformance && (
-                    <div className="text-center text-xs text-slate-400 mb-2 font-mono">
-                        {t('workout_session_previous_performance_title')}: {formatDuration(previousPerformance.cardioPerformance.duration)}
-                        {previousPerformance.cardioPerformance.distance ? ` / ${previousPerformance.cardioPerformance.distance}km` : ''}
-                    </div>
-                )}
-              <div className="grid grid-cols-3 gap-2 items-center">
-                <label className="font-bold text-slate-300 text-sm">{t('workout_session_timer_elapsed')}</label>
-                <input type="number" placeholder="min" value={currentCardio.minutes} onChange={e => handleCardioChange(currentExercise.id, 'minutes', e.target.value)} className="w-full bg-slate-700 p-2 rounded-md text-center" />
-                <input type="number" placeholder="sec" value={currentCardio.seconds} onChange={e => handleCardioChange(currentExercise.id, 'seconds', e.target.value)} className="w-full bg-slate-700 p-2 rounded-md text-center" />
-              </div>
-              <div className="grid grid-cols-3 gap-2 items-center">
-                <label className="font-bold text-slate-300 text-sm">{t('cardio_distance')}</label>
-                <input type="number" step="0.1" placeholder="km" value={currentCardio.distance} onChange={e => handleCardioChange(currentExercise.id, 'distance', e.target.value)} className="w-full col-span-2 bg-slate-700 p-2 rounded-md text-center" />
+            <div className="mt-3 flex items-center justify-between">
+              <p className="text-xs text-faint">{previousPerformance?.sets ? t('previous_hint') : ''}</p>
+              <div className="flex gap-1">
+                <IconButton label={t('remove_set_label')} onClick={() => changeSetCount(currentExercise.id, -1)} disabled={currentSets.length <= 1}><Minus className="h-5 w-5" /></IconButton>
+                <Button variant="secondary" size="md" onClick={() => changeSetCount(currentExercise.id, 1)}><Plus className="h-4 w-4" />{t('add_set_button')}</Button>
               </div>
             </div>
+          </div>
+        )}
+
+        {!isStrength && (
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { field: 'minutes' as const, label: 'min', mode: 'numeric' as const },
+              { field: 'seconds' as const, label: 'sec', mode: 'numeric' as const },
+              { field: 'distance' as const, label: 'km', mode: 'decimal' as const },
+            ].map(f => (
+              <label key={f.field} className="rounded-2xl bg-surface p-3 text-center">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-faint">{f.label}</span>
+                <input
+                  type="text"
+                  inputMode={f.mode}
+                  value={currentCardio[f.field]}
+                  placeholder="0"
+                  onFocus={e => e.currentTarget.select()}
+                  onChange={e => handleCardioChange(currentExercise.id, f.field, f.mode === 'numeric' ? e.target.value.replace(/\D/g, '') : e.target.value)}
+                  className="mt-1 w-full bg-transparent text-center font-display text-4xl font-bold tabular outline-none placeholder:text-faint"
+                />
+              </label>
+            ))}
+          </div>
+        )}
+
+        {/* Notes */}
+        <div className="mt-5">
+          {showNotes || note ? (
+            <textarea
+              value={note}
+              autoFocus={showNotes && !note}
+              onChange={e => handleNoteChange(currentExercise.id, e.target.value)}
+              placeholder={t('workout_session_notes_placeholder')}
+              rows={2}
+              className="w-full rounded-xl border border-line bg-surface p-3 text-ink placeholder:text-faint outline-none focus:border-accent"
+            />
+          ) : (
+            <button onClick={() => setShowNotes(true)} className="flex h-10 items-center gap-2 text-sm font-semibold text-muted">
+              <StickyNote className="h-4 w-4" />{t('add_note_button')}
+            </button>
           )}
-           <textarea
-            value={sessionNotes[currentExercise.id] || ''}
-            onChange={(e) => handleNoteChange(currentExercise.id, e.target.value)}
-            placeholder={t('workout_session_notes_placeholder')}
-            rows={2}
-            className="w-full bg-slate-700 p-2 rounded-md mt-4 text-sm"
-          />
         </div>
       </div>
-      
-      {/* Navigation */}
-      <div className="flex justify-between items-center mt-4 pt-4 border-t border-slate-700 flex-shrink-0">
-        <button onClick={() => setSessionState(s => ({...s, currentExerciseIndex: Math.max(0, s.currentExerciseIndex - 1)}))} disabled={currentExerciseIndex === 0} className="flex items-center p-3 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50">
-          <ChevronLeft /> <span className="hidden sm:inline ml-2">{t('workout_session_nav_previous')}</span>
-        </button>
-        <button onClick={() => setIsEditingSession(true)} className="flex items-center text-sm p-3 rounded-lg bg-slate-800 hover:bg-slate-700">
-          <Edit size={16} className="mr-2" /> {t('workout_session_nav_edit')}
-        </button>
-        {currentExerciseIndex === sessionExercises.length - 1 ? (
-          <button onClick={handleFinishWorkout} className="flex items-center p-3 rounded-lg bg-green-600 hover:bg-green-500 text-white font-bold">
-            <Check /><span className="hidden sm:inline ml-2">{t('workout_session_nav_finish')}</span>
-          </button>
-        ) : (
-          <button onClick={() => setSessionState(s => ({...s, currentExerciseIndex: Math.min(s.sessionExercises.length - 1, s.currentExerciseIndex + 1)}))} disabled={currentExerciseIndex === sessionExercises.length - 1} className="flex items-center p-3 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50">
-            <span className="hidden sm:inline mr-2">{t('workout_session_nav_next')}</span><ChevronRight />
-          </button>
-        )}
+
+      {/* Bottom navigation */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line/60 bg-bg/95 backdrop-blur-md pb-safe">
+        <div className="mx-auto flex max-w-xl gap-2 px-4 py-3">
+          <Button variant="secondary" size="lg" className="w-14 px-0" aria-label={t('workout_session_nav_previous')} disabled={currentExerciseIndex === 0} onClick={() => setIndex(currentExerciseIndex - 1)}>
+            <ChevronLeft className="h-6 w-6" />
+          </Button>
+          {isLast ? (
+            <Button size="lg" block onClick={() => setShowFinish(true)}>
+              <Flag className="h-5 w-5" />{t('workout_session_nav_finish')}
+            </Button>
+          ) : (
+            <Button size="lg" block onClick={() => setIndex(currentExerciseIndex + 1)} className="min-w-0">
+              <span className="truncate">{t('workout_session_nav_next')}: {nextExerciseName}</span>
+              <ChevronRight className="h-5 w-5 shrink-0" />
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );
