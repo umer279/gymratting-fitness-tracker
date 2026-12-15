@@ -55,9 +55,35 @@ export interface PerformedSet {
   isWarmup?: boolean;
 }
 
+export interface CardioSplit {
+  km: number; // 1-based index
+  distance: number; // metres (the last split can be shorter than 1000)
+  movingTime: number; // seconds
+  elevationDiff?: number; // metres
+  avgHeartRate?: number;
+}
+
+export interface CardioBestEffort {
+  name: string; // e.g. "1K", "5K", "1 mile"
+  distance: number; // metres
+  time: number; // seconds
+}
+
 export interface CardioPerformance {
-  duration: number; // actual duration in seconds
+  duration: number; // actual duration in seconds (moving time for imported runs)
   distance?: number; // e.g. in km
+  // Extra stats, filled for activities imported from Strava.
+  elapsedTime?: number; // seconds, pauses included
+  elevationGain?: number; // metres
+  avgHeartRate?: number; // bpm
+  maxHeartRate?: number; // bpm
+  avgCadence?: number; // steps per minute
+  maxSpeed?: number; // m/s
+  calories?: number; // kcal
+  splits?: CardioSplit[];
+  bestEfforts?: CardioBestEffort[];
+  device?: string;
+  detailed?: boolean; // true once the full Strava activity was read
 }
 
 export interface PerformedExercise {

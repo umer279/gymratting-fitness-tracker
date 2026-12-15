@@ -91,11 +91,11 @@ const MainApp: React.FC = () => {
       window.history.replaceState(null, '', window.location.pathname + window.location.hash);
       if (result !== 'connected') toast(t('strava_connect_failed'), 'error');
     }
-    stravaCall<{ connected: boolean; imported: number }>('sync')
+    stravaCall<{ connected: boolean; imported: number; enriched?: number }>('sync')
       .then(r => {
         if (result === 'connected') toast(t('strava_connected_toast', { count: r.imported }));
         else if (r.imported > 0) toast(t('strava_imported_toast', { count: r.imported }));
-        if (r.imported > 0) refetchUserData();
+        if (r.imported > 0 || (r.enriched ?? 0) > 0) refetchUserData();
       })
       .catch(e => {
         console.warn('Strava sync failed', e);

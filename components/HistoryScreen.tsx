@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { useFitness } from '../context/FitnessContext';
-import { WorkoutHistory, ExerciseType } from '../types';
+import { WorkoutHistory, ExerciseType, CardioPerformance } from '../types';
 import { Trash2, RefreshCw, ChevronRight, CalendarDays, Timer, Layers, Sparkles, Copy, Share2, Download } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { Button, Card, Chip, EmptyState, IconButton, ScreenHeader, Sheet, useFeedback, cx } from './ui';
 import { formatDate, formatDuration, formatWorkoutDuration } from '../lib/format';
 import { buildWorkoutExport, filterWorkoutsByRange, ExportRange } from '../lib/exportWorkouts';
+import { formatNumber, formatPace } from '../lib/analytics';
 
 const workingSets = (w: WorkoutHistory) => w.exercises.reduce((acc, e) => acc + (e.sets?.filter(s => !s.isWarmup).length || 0), 0);
 const volume = (w: WorkoutHistory) =>
@@ -132,6 +133,79 @@ const ExportSheet: React.FC<{ onClose: () => void; initialWorkouts?: WorkoutHist
   );
 };
 
+/** Stats grid, per-km splits and best efforts of a cardio session (rich for Strava runs). */
+const CardioDetails: React.FC<{ perf: CardioPerformance }> = ({ perf }) => {
+  const { t, language } = useLanguage();
+  const pace = perf.distance && perf.duration ? perf.duration / perf.distance : null;
+  const stats = [
+    { label: t('run_distance'), value: perf.distance ? `${formatNumber(perf.distance, language, 2)} km` : null },
+    { label: t('run_moving_time'), value: formatDuration(perf.duration) },
+    { label: t('run_avg_pace'), value: pace ? `${formatPace(pace)} /km` : null },
+    { label: t('run_elapsed_time'), value: perf.elapsedTime && perf.elapsedTime - perf.duration > 30 ? formatDuration(perf.elapsedTime) : null },
+    { label: t('run_elevation'), value: perf.elevationGain != null ? `${Math.round(perf.elevationGain)} m` : null },
+    { label: t('run_avg_hr'), value: perf.avgHeartRate ? `${perf.avgHeartRate} bpm` : null },
+    { label: t('run_max_hr'), value: perf.maxHeartRate ? `${perf.maxHeartRate} bpm` : null },
+    { label: t('run_cadence'), value: perf.avgCadence ? `${perf.avgCadence} spm` : null },
+    { label: t('run_calories'), value: perf.calories ? `${perf.calories} kcal` : null },
+  ].filter((x): x is { label: string; value: string } => !!x.value);
+
+  const splits = (perf.splits || []).filter(sp => sp.distance >= 100 && sp.movingTime > 0);
+  const paces = splits.map(sp => sp.movingTime / (sp.distance / 1000));
+  const fastest = Math.min(...paces);
+  const slowest = Math.max(...paces);
+
+  return (
+    <div className="mt-3 space-y-4">
+      <div className="grid grid-cols-3 gap-2">
+        {stats.map(x => (
+          <div key={x.label} className="rounded-xl bg-raised px-2 py-2 text-center">
+            <p className="text-sm font-semibold tabular">{x.value}</p>
+            <p className="text-[10px] text-muted">{x.label}</p>
+          </div>
+        ))}
+      </div>
+
+      {splits.length > 1 && (
+        <div>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted">{t('run_splits')}</p>
+          <div className="space-y-1">
+            {splits.map((sp, i) => {
+              const p = paces[i];
+              // Bar length: faster km = longer bar, scaled between the slowest and fastest km.
+              const width = slowest > fastest ? 35 + 65 * ((slowest - p) / (slowest - fastest)) : 100;
+              return (
+                <div key={sp.km} className="flex items-center gap-2 text-xs tabular">
+                  <span className="w-8 shrink-0 text-muted">{sp.distance < 950 ? formatNumber(sp.distance / 1000, language, 2) : sp.km}</span>
+                  <div className="h-5 flex-1 rounded bg-raised">
+                    <div className={cx('flex h-full items-center rounded px-2 font-semibold', p === fastest ? 'bg-accent text-accent-ink' : 'bg-cardio/25 text-ink')} style={{ width: `${width}%` }}>
+                      {formatPace(p)}
+                    </div>
+                  </div>
+                  <span className="w-12 shrink-0 text-right text-muted">{sp.elevationDiff != null ? `${sp.elevationDiff > 0 ? '+' : ''}${Math.round(sp.elevationDiff)} m` : ''}</span>
+                  {splits.some(x => x.avgHeartRate) && <span className="w-14 shrink-0 text-right text-muted">{sp.avgHeartRate ? `${sp.avgHeartRate} bpm` : ''}</span>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {perf.bestEfforts && perf.bestEfforts.length > 0 && (
+        <div>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted">{t('run_best_efforts')}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {perf.bestEfforts.map(e => (
+              <span key={e.name} className="rounded-lg bg-raised px-2.5 py-1.5 text-sm tabular">
+                <span className="mr-1.5 text-xs font-bold opacity-60">{e.name}</span>{formatDuration(e.time)}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const HistoryDetailSheet: React.FC<{ workout: WorkoutHistory; onClose: () => void }> = ({ workout, onClose }) => {
   const { state, deleteWorkoutFromHistory } = useFitness();
   const { t, language } = useLanguage();
@@ -170,7 +244,9 @@ const HistoryDetailSheet: React.FC<{ workout: WorkoutHistory; onClose: () => voi
         {[
           { icon: CalendarDays, value: formatDate(workout.date, language, { day: 'numeric', month: 'short' }) },
           { icon: Timer, value: formatWorkoutDuration(workout.duration) },
-          { icon: Layers, value: `${workingSets(workout)} ${t('sets_label')}` },
+          workingSets(workout) === 0 && workout.exercises[0]?.cardioPerformance?.distance
+            ? { icon: Layers, value: `${formatNumber(workout.exercises[0].cardioPerformance.distance, language, 2)} km` }
+            : { icon: Layers, value: `${workingSets(workout)} ${t('sets_label')}` },
         ].map((s, i) => (
           <div key={i} className="rounded-2xl bg-raised px-2 py-3">
             <s.icon className="mx-auto mb-1 h-4 w-4 text-muted" />
@@ -203,16 +279,22 @@ const HistoryDetailSheet: React.FC<{ workout: WorkoutHistory; onClose: () => voi
                 </div>
               )}
 
-              {exercise?.exerciseType === ExerciseType.CARDIO && ex.cardioPerformance && (
-                <p className="mt-2 text-sm text-muted tabular">
-                  {formatDuration(ex.cardioPerformance.duration)}
-                  {ex.cardioPerformance.distance ? ` · ${ex.cardioPerformance.distance} km` : ''}
-                </p>
-              )}
+              {ex.cardioPerformance && <CardioDetails perf={ex.cardioPerformance} />}
             </div>
           );
         })}
       </div>
+
+      {workout.strava_activity_id && (
+        <a
+          href={`https://www.strava.com/activities/${workout.strava_activity_id}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-4 block text-center text-sm font-semibold text-[#FC4C02]"
+        >
+          {t('run_view_on_strava')}
+        </a>
+      )}
     </Sheet>
   );
 };
@@ -292,8 +374,13 @@ const HistoryScreen: React.FC = () => {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-display text-xl font-bold uppercase leading-tight">{workout.planName}</span>
                       <span className="block text-sm text-muted tabular">
-                        {formatWorkoutDuration(workout.duration)} · {workingSets(workout)} {t('sets_label')}
+                        {formatWorkoutDuration(workout.duration)}
+                        {workingSets(workout) > 0 && ` · ${workingSets(workout)} ${t('sets_label')}`}
                         {vol > 0 && ` · ${Math.round(vol).toLocaleString(language === 'it' ? 'it-IT' : 'en-GB')} kg`}
+                        {workingSets(workout) === 0 && (() => {
+                          const c = workout.exercises.find(e => e.cardioPerformance?.distance)?.cardioPerformance;
+                          return c?.distance ? ` · ${formatNumber(c.distance, language, 2)} km · ${formatPace(c.duration / c.distance)} /km` : '';
+                        })()}
                       </span>
                     </span>
                     <ChevronRight className="h-5 w-5 shrink-0 text-faint" />

@@ -108,6 +108,68 @@ type StravaActivity = {
   distance: number; // metres
   total_elevation_gain?: number;
   average_heartrate?: number;
+  max_heartrate?: number;
+  average_cadence?: number; // one leg for runs: double it
+  max_speed?: number;
+};
+
+type StravaActivityDetail = StravaActivity & {
+  description?: string | null;
+  calories?: number;
+  device_name?: string;
+  splits_metric?: { split: number; distance: number; moving_time: number; elevation_difference?: number; average_heartrate?: number }[];
+  best_efforts?: { name: string; distance: number; elapsed_time: number; moving_time?: number }[];
+};
+
+const round = (n: number | undefined, digits = 0) => (n == null ? undefined : Math.round(n * 10 ** digits) / 10 ** digits);
+
+/** Stats from the activity list (always available). */
+const summaryStats = (a: StravaActivity) => ({
+  duration: a.moving_time,
+  distance: Math.round(a.distance / 10) / 100, // km, 2 decimals
+  elapsedTime: a.elapsed_time,
+  elevationGain: round(a.total_elevation_gain, 1),
+  avgHeartRate: round(a.average_heartrate),
+  maxHeartRate: round(a.max_heartrate),
+  avgCadence: a.average_cadence ? Math.round(a.average_cadence * 2) : undefined,
+  maxSpeed: round(a.max_speed, 2),
+});
+
+/** Stats that only the single-activity endpoint has: calories, per-km splits, best efforts. */
+const detailStats = (a: StravaActivityDetail) => ({
+  ...summaryStats(a),
+  calories: round(a.calories),
+  device: a.device_name || undefined,
+  splits: (a.splits_metric || []).map(x => ({
+    km: x.split,
+    distance: Math.round(x.distance),
+    movingTime: x.moving_time,
+    elevationDiff: round(x.elevation_difference, 1),
+    avgHeartRate: round(x.average_heartrate),
+  })),
+  bestEfforts: (a.best_efforts || []).map(e => ({ name: e.name, distance: Math.round(e.distance), time: e.elapsed_time })),
+  detailed: true,
+});
+
+const DETAILS_PER_SYNC = 25; // Strava allows 100 requests / 15 min; the rest is read at the next sync.
+
+/** Reads the full activity for imported runs that only have summary stats, and stores the extra data. */
+const enrich = async (db: SupabaseClient, userId: string, token: string) => {
+  const { data } = await db.from('history').select('id,strava_activity_id,exercises')
+    .eq('user_id', userId).not('strava_activity_id', 'is', null).order('date', { ascending: false });
+  const todo = (data || []).filter(r => !r.exercises?.[0]?.cardioPerformance?.detailed).slice(0, DETAILS_PER_SYNC);
+  let enriched = 0;
+  for (const row of todo) {
+    const res = await fetch(`${STRAVA}/api/v3/activities/${row.strava_activity_id}`, { headers: { authorization: `Bearer ${token}` } });
+    if (res.status === 429) break; // rate limited: try again next time
+    if (!res.ok) continue;
+    const a = (await res.json()) as StravaActivityDetail;
+    const [first, ...rest] = row.exercises;
+    const exercises = [{ ...first, notes: a.description?.trim() || undefined, cardioPerformance: detailStats(a) }, ...rest];
+    const { error } = await db.from('history').update({ exercises }).eq('id', row.id);
+    if (!error) enriched++;
+  }
+  return enriched;
 };
 
 /** The user's running exercise: an existing cardio exercise called Corsa/Running/Run, or a new "Corsa". */
@@ -141,38 +203,31 @@ const sync = async (db: SupabaseClient, userId: string) => {
     runs.push(...batch.filter(a => RUN_TYPES.has(a.sport_type || a.type || '')));
     if (batch.length < 200) break;
   }
-  if (runs.length === 0) return { connected: true, imported: 0 };
-
-  const exerciseId = await runExerciseId(db, userId);
-  const rows = runs.map(a => {
-    const notes = [
-      'Strava',
-      a.total_elevation_gain ? `D+ ${Math.round(a.total_elevation_gain)} m` : '',
-      a.average_heartrate ? `FC media ${Math.round(a.average_heartrate)} bpm` : '',
-    ].filter(Boolean).join(' · ');
-    return {
+  let imported = 0;
+  if (runs.length > 0) {
+    const exerciseId = await runExerciseId(db, userId);
+    const rows = runs.map(a => ({
       user_id: userId,
       planName: a.name || 'Corsa',
       planId: null,
       date: a.start_date,
       duration: a.elapsed_time || a.moving_time,
       strava_activity_id: a.id,
-      exercises: [{
-        exerciseId,
-        notes,
-        cardioPerformance: { duration: a.moving_time, distance: Math.round(a.distance / 10) / 100 },
-      }],
-    };
-  });
+      exercises: [{ exerciseId, cardioPerformance: summaryStats(a) }],
+    }));
 
-  const { data: inserted, error } = await db.from('history')
-    .upsert(rows, { onConflict: 'user_id,strava_activity_id', ignoreDuplicates: true })
-    .select('id');
-  if (error) throw error;
+    const { data: inserted, error } = await db.from('history')
+      .upsert(rows, { onConflict: 'user_id,strava_activity_id', ignoreDuplicates: true })
+      .select('id');
+    if (error) throw error;
+    imported = inserted?.length || 0;
 
-  const latest = runs.reduce((m, a) => (a.start_date > m ? a.start_date : m), conn.last_activity_at || '');
-  await db.from('strava_connections').update({ last_activity_at: latest }).eq('user_id', userId);
-  return { connected: true, imported: inserted?.length || 0 };
+    const latest = runs.reduce((m, a) => (a.start_date > m ? a.start_date : m), conn.last_activity_at || '');
+    await db.from('strava_connections').update({ last_activity_at: latest }).eq('user_id', userId);
+  }
+
+  const enriched = await enrich(db, userId, token);
+  return { connected: true, imported, enriched };
 };
 
 /* ---------- handlers ---------- */

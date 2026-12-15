@@ -96,7 +96,28 @@ export const buildMockData = (userId: string) => {
     });
     n++;
   }
-  history.reverse();
+  // An imported Strava run with full stats.
+  history.push({
+    id: 'strava1', user_id: userId, planId: null, planName: 'Corsa serale', date: daysAgo(1), duration: 2097,
+    strava_activity_id: 123,
+    exercises: [{
+      exerciseId: 'e12',
+      notes: 'Ripetute leggere sul lungolago',
+      cardioPerformance: {
+        duration: 2093, distance: 5, elapsedTime: 2097, elevationGain: 71, avgHeartRate: 158, maxHeartRate: 181,
+        avgCadence: 154, maxSpeed: 3.68, calories: 331, detailed: true,
+        splits: [
+          { km: 1, distance: 1000, movingTime: 432, elevationDiff: 12, avgHeartRate: 148 },
+          { km: 2, distance: 1000, movingTime: 418, elevationDiff: -4, avgHeartRate: 156 },
+          { km: 3, distance: 1000, movingTime: 425, elevationDiff: 20, avgHeartRate: 160 },
+          { km: 4, distance: 1000, movingTime: 410, elevationDiff: -8, avgHeartRate: 162 },
+          { km: 5, distance: 1000, movingTime: 395, elevationDiff: 3, avgHeartRate: 168 },
+        ],
+        bestEfforts: [{ name: '400m', distance: 400, time: 150 }, { name: '1K', distance: 1000, time: 392 }, { name: '5K', distance: 5000, time: 2093 }],
+      },
+    }],
+  });
+  history.sort((a, b) => +new Date(b.date) - +new Date(a.date));
 
   return { exercises, plans, history };
 };

@@ -281,5 +281,17 @@
   "strava_imported_toast": "{{count}} new runs from Strava",
   "strava_up_to_date": "No new runs",
   "strava_connect_failed": "Couldn't connect Strava",
-  "strava_sync_failed": "Strava sync failed"
+  "strava_sync_failed": "Strava sync failed",
+  "run_distance": "Distance",
+  "run_moving_time": "Moving time",
+  "run_avg_pace": "Avg pace",
+  "run_elapsed_time": "Elapsed time",
+  "run_elevation": "Elevation",
+  "run_avg_hr": "Avg HR",
+  "run_max_hr": "Max HR",
+  "run_cadence": "Cadence",
+  "run_calories": "Calories",
+  "run_splits": "Splits per km",
+  "run_best_efforts": "Best efforts",
+  "run_view_on_strava": "View on Strava"
 }

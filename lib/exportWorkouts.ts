@@ -46,6 +46,12 @@ const L = {
     last: 'ultimo',
     unknown: 'Esercizio sconosciuto',
     detail: 'Dettaglio sedute',
+    pace: 'passo',
+    elevation: 'dislivello',
+    hr: 'FC media/max',
+    cadence: 'cadenza',
+    splits: 'Parziali (passo/km)',
+    bestEfforts: 'Migliori prestazioni',
   },
   en: {
     title: 'Workout log',
@@ -74,9 +80,19 @@ const L = {
     last: 'last',
     unknown: 'Unknown exercise',
     detail: 'Sessions',
+    pace: 'pace',
+    elevation: 'elevation',
+    hr: 'avg/max HR',
+    cadence: 'cadence',
+    splits: 'Splits (pace/km)',
+    bestEfforts: 'Best efforts',
   },
 };
 
+const paceStr = (secPerKm: number) => {
+  const t = Math.round(secPerKm);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+};
 const round = (n: number) => Math.round(n * 10) / 10;
 // Epley estimate, only meaningful for low-ish rep sets.
 const epley = (weight: number, reps: number) => (reps <= 1 ? weight : weight * (1 + reps / 30));
@@ -211,12 +227,23 @@ export const buildWorkoutExport = ({ history, exercises, plans, language, includ
         const sets = e.sets.map(x => `${x.isWarmup ? `${s.warmup}${++warm}` : ++work}) ${x.weight}×${x.reps}`);
         line += `: ${sets.join(', ')}`;
       }
-      if (e.cardioPerformance) {
-        const parts = [`${s.time} ${formatDuration(e.cardioPerformance.duration)}`];
-        if (e.cardioPerformance.distance) parts.push(`${s.distance} ${e.cardioPerformance.distance} km`);
+      const c = e.cardioPerformance;
+      if (c) {
+        const parts = [`${s.time} ${formatDuration(c.duration)}`];
+        if (c.distance) parts.push(`${s.distance} ${c.distance} km`, `${s.pace} ${paceStr(c.duration / c.distance)}/km`);
+        if (c.elevationGain) parts.push(`${s.elevation} ${Math.round(c.elevationGain)} m`);
+        if (c.avgHeartRate) parts.push(`${s.hr} ${c.avgHeartRate}${c.maxHeartRate ? `/${c.maxHeartRate}` : ''} bpm`);
+        if (c.avgCadence) parts.push(`${s.cadence} ${c.avgCadence} spm`);
+        if (c.calories) parts.push(`${c.calories} kcal`);
         line += `: ${parts.join(', ')}`;
       }
       out.push(line);
+      if (c?.splits && c.splits.length > 1) {
+        const sp = c.splits.filter(x => x.distance >= 100 && x.movingTime > 0).map(x =>
+          `${x.km}) ${paceStr(x.movingTime / (x.distance / 1000))}${x.avgHeartRate ? ` ${x.avgHeartRate}bpm` : ''}${x.elevationDiff ? ` ${x.elevationDiff > 0 ? '+' : ''}${Math.round(x.elevationDiff)}m` : ''}`);
+        out.push(`  - ${s.splits}: ${sp.join(', ')}`);
+      }
+      if (c?.bestEfforts?.length) out.push(`  - ${s.bestEfforts}: ${c.bestEfforts.map(b => `${b.name} ${formatDuration(b.time)}`).join(', ')}`);
       if (e.notes?.trim()) out.push(`  - ${s.notes}: ${e.notes.trim()}`);
     }
     out.push('');

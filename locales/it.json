@@ -281,5 +281,17 @@
   "strava_imported_toast": "{{count}} nuove corse da Strava",
   "strava_up_to_date": "Nessuna nuova corsa",
   "strava_connect_failed": "Collegamento a Strava non riuscito",
-  "strava_sync_failed": "Sincronizzazione con Strava non riuscita"
+  "strava_sync_failed": "Sincronizzazione con Strava non riuscita",
+  "run_distance": "Distanza",
+  "run_moving_time": "Tempo in movimento",
+  "run_avg_pace": "Passo medio",
+  "run_elapsed_time": "Tempo totale",
+  "run_elevation": "Dislivello",
+  "run_avg_hr": "FC media",
+  "run_max_hr": "FC max",
+  "run_cadence": "Cadenza",
+  "run_calories": "Calorie",
+  "run_splits": "Parziali per km",
+  "run_best_efforts": "Migliori prestazioni",
+  "run_view_on_strava": "Vedi su Strava"
 }
