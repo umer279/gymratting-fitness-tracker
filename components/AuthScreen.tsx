@@ -1,3 +1,4 @@
+import { enterDemo } from '../lib/demo';
 import React, { useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { useLanguage } from '../context/LanguageContext';
@@ -144,6 +145,13 @@ const AuthScreen: React.FC = () => {
 
                     {error && <p className="mt-4 text-sm text-danger text-center">{error}</p>}
                     {message && <p className="mt-4 text-sm text-accent text-center">{message}</p>}
+                </div>
+
+                <div className="mt-4 text-center">
+                    <button type="button" onClick={enterDemo} className="h-12 w-full rounded-2xl border border-line text-sm font-semibold text-ink transition-colors hover:bg-raised">
+                        {t('demo_try_button')}
+                    </button>
+                    <p className="mt-2 text-xs text-faint">{t('demo_try_hint')}</p>
                 </div>
             </div>
         </div>

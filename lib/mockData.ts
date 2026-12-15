@@ -1,9 +1,18 @@
 // Sample data used only in local development mock mode (VITE_MOCK_USER_ENABLED=true).
 import { Exercise, ExerciseCategory, ExerciseType, WorkoutHistory, WorkoutPlan } from '../types';
 
-export const buildMockData = (userId: string) => {
+// Names shown in the sample data, per language (Italian is the default).
+const EN: Record<string, string> = {
+  'Panca piana': 'Bench press', 'Spinte manubri inclinata': 'Incline dumbbell press', 'Lento avanti': 'Overhead press',
+  'Alzate laterali': 'Lateral raise', 'Pushdown ai cavi': 'Cable pushdown', 'Trazioni': 'Pull-up',
+  'Rematore bilanciere': 'Barbell row', 'Curl manubri': 'Dumbbell curl', 'Crunch ai cavi': 'Cable crunch',
+  'Corsa': 'Running', 'Corsa serale': 'Evening run', 'Corsa facile sul lungolago': 'Easy run by the lake',
+};
+
+export const buildMockData = (userId: string, language = 'it') => {
+  const tr = (name: string) => (language === 'it' ? name : EN[name] ?? name);
   const ex = (id: string, name: string, category: ExerciseCategory, exerciseType = ExerciseType.STRENGTH): Exercise =>
-    ({ id, user_id: userId, name, category, exerciseType });
+    ({ id, user_id: userId, name: tr(name), category, exerciseType });
 
   const exercises: Exercise[] = [
     ex('e1', 'Panca piana', ExerciseCategory.CHEST),
@@ -17,7 +26,7 @@ export const buildMockData = (userId: string) => {
     ex('e9', 'Squat', ExerciseCategory.LEGS),
     ex('e10', 'Hack squat', ExerciseCategory.LEGS),
     ex('e11', 'Crunch ai cavi', ExerciseCategory.CORE),
-    ex('e12', 'Tapis roulant', ExerciseCategory.CARDIO, ExerciseType.CARDIO),
+    ex('e12', 'Corsa', ExerciseCategory.CARDIO, ExerciseType.CARDIO),
   ];
 
   const plans: WorkoutPlan[] = [
@@ -98,11 +107,11 @@ export const buildMockData = (userId: string) => {
   }
   // An imported Strava run with full stats.
   history.push({
-    id: 'strava1', user_id: userId, planId: null, planName: 'Corsa serale', date: daysAgo(1), duration: 2097,
+    id: 'strava1', user_id: userId, planId: null, planName: tr('Corsa serale'), date: daysAgo(1), duration: 2097,
     strava_activity_id: 123,
     exercises: [{
       exerciseId: 'e12',
-      notes: 'Ripetute leggere sul lungolago',
+      notes: tr('Corsa facile sul lungolago'),
       cardioPerformance: {
         duration: 2093, distance: 5, elapsedTime: 2097, elevationGain: 71, avgHeartRate: 158, maxHeartRate: 181,
         avgCadence: 154, maxSpeed: 3.68, calories: 331, detailed: true,

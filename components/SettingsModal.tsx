@@ -4,6 +4,7 @@ import { AVATARS } from '../constants';
 import { LogOut, ShieldAlert, DownloadCloud, Share, Menu, RefreshCw, Unlink } from 'lucide-react';
 import { stravaCall, startStravaConnect, StravaStatus } from '../lib/strava';
 import { formatDate } from '../lib/format';
+import { IS_DEMO, exitDemo } from '../lib/demo';
 import { supabase } from '../lib/supabaseClient';
 import { useLanguage } from '../context/LanguageContext';
 import { Button, Field, Segmented, Sheet, inputClass, useFeedback, cx } from './ui';
@@ -106,6 +107,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   };
 
   const handleLogout = async () => {
+    if (IS_DEMO) return exitDemo();
     await supabase.auth.signOut();
     onClose();
   };
@@ -174,7 +176,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
           <Segmented value={language} onChange={setLanguage} options={[{ value: 'it', label: 'Italiano' }, { value: 'en', label: 'English' }]} />
         </Field>
 
-        <StravaSection />
+        {!IS_DEMO && <StravaSection />}
 
         {state.deferredPrompt && (
           <Button variant="secondary" size="lg" block onClick={triggerInstallPrompt}>
@@ -185,13 +187,15 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
         {state.showIosInstallInstructions && installHint('settings_install_ios_instructions', Share)}
 
         <div className="space-y-2 border-t border-line/60 pt-5">
-          {state.user?.email && <p className="pb-1 text-center text-sm text-faint">{state.user.email}</p>}
+          {!IS_DEMO && state.user?.email && <p className="pb-1 text-center text-sm text-faint">{state.user.email}</p>}
           <Button variant="secondary" size="lg" block onClick={handleLogout}>
-            <LogOut className="h-5 w-5" />{t('settings_logout_button')}
+            <LogOut className="h-5 w-5" />{t(IS_DEMO ? 'demo_exit' : 'settings_logout_button')}
           </Button>
-          <Button variant="ghost" size="lg" block className="!text-danger" onClick={handleDeleteAccount}>
-            <ShieldAlert className="h-5 w-5" />{t('settings_delete_account_button')}
-          </Button>
+          {!IS_DEMO && (
+            <Button variant="ghost" size="lg" block className="!text-danger" onClick={handleDeleteAccount}>
+              <ShieldAlert className="h-5 w-5" />{t('settings_delete_account_button')}
+            </Button>
+          )}
         </div>
       </div>
     </Sheet>

@@ -1,7 +1,8 @@
+import { IS_DEMO, exitDemo } from '../lib/demo';
 import React, { useMemo, useState } from 'react';
 import { useFitness } from '../context/FitnessContext';
 import { WorkoutPlan, ExerciseType } from '../types';
-import { Play, ChevronRight, Flame, Timer, Layers, RotateCcw, ClipboardList, Dumbbell } from 'lucide-react';
+import { Play, ChevronRight, Flame, Timer, Layers, RotateCcw, ClipboardList, Dumbbell, Eye } from 'lucide-react';
 import SettingsModal from './SettingsModal';
 import { useLanguage } from '../context/LanguageContext';
 import { Button, Card, SectionTitle, EmptyState } from './ui';
@@ -86,6 +87,14 @@ const Dashboard: React.FC<DashboardProps> = ({ setActiveScreen, onStartWorkout, 
       </header>
 
       <div className="space-y-6 px-4 pt-2">
+        {IS_DEMO && (
+          <div className="flex items-center gap-3 rounded-2xl border border-accent/30 bg-accent/10 px-4 py-3">
+            <Eye className="h-5 w-5 shrink-0 text-accent" />
+            <p className="min-w-0 flex-1 text-sm"><span className="font-semibold text-accent">{t('demo_banner_title')}</span> <span className="text-muted">{t('demo_banner_text')}</span></p>
+            <button onClick={exitDemo} className="shrink-0 text-sm font-semibold text-accent">{t('demo_exit_short')}</button>
+          </div>
+        )}
+
         {/* Resume an interrupted workout */}
         {resumablePlan && (
           <button

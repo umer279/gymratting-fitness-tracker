@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabaseClient';
 import { Session, User } from '@supabase/supabase-js';
 import { AVATARS } from '../constants';
 import { buildMockData } from '../lib/mockData';
+import { IS_DEMO } from '../lib/demo';
 import { useLanguage } from './LanguageContext';
 
 // Combined state
@@ -121,15 +122,20 @@ const FitnessContext = createContext<{
   getAiFitnessCoachResponse: (prompt: string) => Promise<string>;
 } | undefined>(undefined);
 
+/** Sample data in memory, no Supabase: local development mock, or the public demo. */
+const isMockMode = () => {
+  const env = (import.meta as any).env;
+  return IS_DEMO || (env.MODE === 'development' && env.VITE_MOCK_USER_ENABLED === 'true');
+};
+
 export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [state, dispatch] = useReducer(fitnessReducer, initialState);
   const { language, t } = useLanguage();
 
   useEffect(() => {
-    // --- START: Local Development Mock ---
-    const env = (import.meta as any).env;
-    if (env.MODE === 'development' && env.VITE_MOCK_USER_ENABLED === 'true') {
-      console.log("DEV MODE: Bypassing login with mock user.");
+    // --- START: Local Development Mock / public demo ---
+    if (isMockMode()) {
+      console.log(IS_DEMO ? 'DEMO MODE: sample data, nothing is saved.' : 'DEV MODE: Bypassing login with mock user.');
       const mockUser: User = {
         id: '8a584173-d52d-487e-a1c9-efe13833d135',
         email: 'local-dev@gymrat.com',
@@ -138,9 +144,11 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
       const mockSession: Session = {
         access_token: 'mock-access-token', refresh_token: 'mock-refresh-token', user: mockUser, token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600,
       };
-      const mockProfile: Profile = { id: mockUser.id, name: 'Local Dev', avatar: '🏆', is_pro: true };
+      const mockProfile: Profile = IS_DEMO
+        ? { id: mockUser.id, name: 'Alex', avatar: '💪', is_pro: false }
+        : { id: mockUser.id, name: 'Local Dev', avatar: '🏆', is_pro: true };
       dispatch({ type: 'SET_SESSION_AND_PROFILE', payload: { session: mockSession, profile: mockProfile } });
-      dispatch({ type: 'SET_USER_DATA', payload: buildMockData(mockUser.id) });
+      dispatch({ type: 'SET_USER_DATA', payload: buildMockData(mockUser.id, language) });
       return;
     }
     // --- END: Local Development Mock ---
@@ -250,6 +258,8 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
 
 
   const fetchUserData = useCallback(async () => {
+      // Sample data lives in memory only: never replace it with a database read.
+      if (isMockMode()) return;
       if (!state.user) {
         dispatch({ type: 'SET_USER_DATA', payload: { exercises: [], plans: [], history: [] } });
         return;
@@ -282,12 +292,15 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
       }});
     }, [state.user]);
 
+  // Demo: show the sample data in the language the visitor picks (in-memory changes start over).
   useEffect(() => {
-    const env = (import.meta as any).env;
-    if (env.MODE === 'development' && env.VITE_MOCK_USER_ENABLED === 'true') {
-        // In mock mode, don't fetch data from supabase, just use local state
-        return;
-    }
+    if (IS_DEMO && state.user) dispatch({ type: 'SET_USER_DATA', payload: buildMockData(state.user.id, language) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [language]);
+
+  useEffect(() => {
+    // In mock/demo mode, don't fetch data from supabase, just use local state
+    if (isMockMode()) return;
     fetchUserData();
   }, [state.user, fetchUserData]);
   
@@ -299,10 +312,6 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
     }
   };
 
-  const isMockMode = () => {
-    const env = (import.meta as any).env;
-    return env.MODE === 'development' && env.VITE_MOCK_USER_ENABLED === 'true';
-  }
 
   const getAiFitnessCoachResponse = async (prompt: string): Promise<string> => {
     const apiKey = (import.meta as any).env.VITE_GEMINI_API_KEY;
@@ -451,6 +460,7 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
     if (!state.user) return;
     if (isMockMode()) {
         console.log("DEV MODE: Deleting account locally (logging out).");
+        if (IS_DEMO) { sessionStorage.removeItem('gymratting_demo'); window.location.replace('/'); return; }
         dispatch({ type: 'LOG_OUT' });
         return;
     }

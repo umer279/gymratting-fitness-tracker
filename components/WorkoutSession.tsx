@@ -1,3 +1,4 @@
+import { IS_DEMO } from '../lib/demo';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { WorkoutPlan, PerformedSet, PerformedExercise, PlanExercise, ExerciseType } from '../types';
 import { useFitness } from '../context/FitnessContext';
@@ -26,7 +27,8 @@ interface ActiveSessionState {
   startTime: number;
 }
 
-const SESSION_STORAGE_KEY = `gymratting_active_session`;
+// The demo keeps its own key, so it never touches a real workout in progress on the same device.
+const SESSION_STORAGE_KEY = IS_DEMO ? 'gymratting_active_session_demo' : 'gymratting_active_session';
 
 export const readSavedSessionPlanId = (): string | null => {
   try {

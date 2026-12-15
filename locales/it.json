@@ -293,5 +293,11 @@
   "run_calories": "Calorie",
   "run_splits": "Parziali per km",
   "run_best_efforts": "Migliori prestazioni",
-  "run_view_on_strava": "Vedi su Strava"
+  "run_view_on_strava": "Vedi su Strava",
+  "demo_try_button": "Prova la demo",
+  "demo_try_hint": "Dati di esempio, senza account. Niente viene salvato.",
+  "demo_banner_title": "Demo.",
+  "demo_banner_text": "Dati di esempio: le modifiche non vengono salvate.",
+  "demo_exit": "Esci dalla demo",
+  "demo_exit_short": "Esci"
 }

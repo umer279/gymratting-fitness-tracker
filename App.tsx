@@ -13,6 +13,7 @@ import AnalyticsScreen from './components/AnalyticsScreen';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { FeedbackProvider, useFeedback, cx } from './components/ui';
 import { stravaCall } from './lib/strava';
+import { IS_DEMO } from './lib/demo';
 
 export type Screen = 'home' | 'plans' | 'history' | 'progress' | 'exercises';
 const SCREENS: Screen[] = ['home', 'plans', 'history', 'progress', 'exercises'];
@@ -85,6 +86,7 @@ const MainApp: React.FC = () => {
   // (silently on every app start; the function answers "not connected" if there is no link).
   const { refetchUserData } = useFitness();
   useEffect(() => {
+    if (IS_DEMO) return;
     const params = new URLSearchParams(window.location.search);
     const result = params.get('strava');
     if (result) {
