@@ -125,17 +125,9 @@ export const computeAnalytics = (history: WorkoutHistory[], exercises: Exercise[
       catSets.set(ex.category, (catSets.get(ex.category) || 0) + n);
     }
   }
-  // Average over the weeks since the first strength workout of the period, so imported runs
-  // or a late start in the period don't water the weekly sets down.
-  const firstStrength = periodWorkouts.find(w => w.exercises.some(pe =>
-    byId.get(pe.exerciseId)?.exerciseType === ExerciseType.STRENGTH && pe.sets?.some(s => !s.isWarmup)));
-  const strengthStart = firstStrength
-    ? new Date(Math.max(+effectiveStart, +startOfWeek(new Date(firstStrength.date))))
-    : effectiveStart;
-  const strengthWeeks = Math.max(1, Math.ceil((+now - +strengthStart) / WEEK));
   const muscleSets = Object.values(ExerciseCategory)
     .filter(c => c !== ExerciseCategory.CARDIO)
-    .map(category => ({ category, perWeek: Math.round(((catSets.get(category) || 0) / strengthWeeks) * 10) / 10 }))
+    .map(category => ({ category, perWeek: Math.round(((catSets.get(category) || 0) / weeks) * 10) / 10 }))
     .sort((a, b) => b.perWeek - a.perWeek);
 
   // Workouts per week (short periods) or per month (long ones).
