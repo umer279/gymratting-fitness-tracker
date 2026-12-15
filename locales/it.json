@@ -129,7 +129,7 @@
   "auth_email_instructions": "Inserisci la tua email e ti invieremo un codice di accesso.",
   "auth_send_code_button": "Invia codice",
   "auth_code_sent": "Codice inviato! Controlla la tua email.",
-  "auth_no_account": "Nessun account associato a questa email.",
+  "auth_no_account": "Questa email non è autorizzata ad accedere. Puoi provare l'app con la demo.",
   "auth_invalid_code": "Codice errato o scaduto. Controllalo o richiedine uno nuovo.",
   "auth_code_instructions": "Inserisci il codice che abbiamo inviato a",
   "auth_code_label": "Codice di accesso",
@@ -299,5 +299,6 @@
   "demo_banner_title": "Demo.",
   "demo_banner_text": "Dati di esempio: le modifiche non vengono salvate.",
   "demo_exit": "Esci dalla demo",
-  "demo_exit_short": "Esci"
+  "demo_exit_short": "Esci",
+  "auth_invite_only": "L'accesso è riservato agli utenti autorizzati. Per provare l'app senza account usa la demo qui sotto."
 }

@@ -129,7 +129,7 @@
   "auth_email_instructions": "Enter your email and we'll send you a sign-in code.",
   "auth_send_code_button": "Send code",
   "auth_code_sent": "Code sent! Check your email.",
-  "auth_no_account": "No account is linked to this email.",
+  "auth_no_account": "This email isn't authorized to sign in. You can try the app with the demo.",
   "auth_invalid_code": "The code is wrong or has expired. Check it or request a new one.",
   "auth_code_instructions": "Enter the code we sent to",
   "auth_code_label": "Sign-in code",
@@ -299,5 +299,6 @@
   "demo_banner_title": "Demo.",
   "demo_banner_text": "Sample data: changes aren't saved.",
   "demo_exit": "Exit demo",
-  "demo_exit_short": "Exit"
+  "demo_exit_short": "Exit",
+  "auth_invite_only": "Access is limited to authorized users. To try the app without an account, use the demo below."
 }

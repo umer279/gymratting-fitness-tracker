@@ -1,5 +1,6 @@
 import { enterDemo } from '../lib/demo';
 import React, { useState } from 'react';
+import { Lock } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -100,6 +101,10 @@ const AuthScreen: React.FC = () => {
                     {step === 'email' ? (
                         <form onSubmit={handleSendCode} className="space-y-6">
                             <p className="text-sm text-muted text-center">{t('auth_email_instructions')}</p>
+                            <p className="flex items-start gap-2 rounded-xl bg-raised px-3 py-2.5 text-xs text-muted">
+                                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-faint" />
+                                <span>{t('auth_invite_only')}</span>
+                            </p>
                             <div>
                                 <label htmlFor="email" className="block text-sm font-medium text-muted">{t('auth_email_label')}</label>
                                 <input id="email" name="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
