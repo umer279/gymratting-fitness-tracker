@@ -267,5 +267,19 @@
   "export_download": "Download",
   "export_copied_toast": "Copied! Paste it into the AI chat",
   "export_copy_failed": "Couldn't copy the text",
-  "export_share_failed": "Sharing failed"
+  "export_share_failed": "Sharing failed",
+  "strava_intro": "Connect Strava to import your runs into History automatically.",
+  "strava_connect": "Connect Strava",
+  "strava_connected_as": "Connected as {{name}}",
+  "strava_last_run": "Latest imported run: {{date}}",
+  "strava_auto_hint": "New runs are imported every time you open the app.",
+  "strava_sync_now": "Sync",
+  "strava_disconnect": "Disconnect",
+  "strava_disconnect_title": "Disconnect Strava?",
+  "strava_disconnect_confirm": "Runs already imported stay in History.",
+  "strava_connected_toast": "Strava connected · {{count}} runs imported",
+  "strava_imported_toast": "{{count}} new runs from Strava",
+  "strava_up_to_date": "No new runs",
+  "strava_connect_failed": "Couldn't connect Strava",
+  "strava_sync_failed": "Strava sync failed"
 }

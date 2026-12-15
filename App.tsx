@@ -12,6 +12,7 @@ import AiAssistantModal from './components/AiAssistantModal';
 import AnalyticsScreen from './components/AnalyticsScreen';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { FeedbackProvider, useFeedback, cx } from './components/ui';
+import { stravaCall } from './lib/strava';
 
 export type Screen = 'home' | 'plans' | 'history' | 'progress' | 'exercises';
 const SCREENS: Screen[] = ['home', 'plans', 'history', 'progress', 'exercises'];
@@ -78,6 +79,29 @@ const MainApp: React.FC = () => {
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Strava: show the result of the authorization round-trip, then import new runs
+  // (silently on every app start; the function answers "not connected" if there is no link).
+  const { refetchUserData } = useFitness();
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get('strava');
+    if (result) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+      if (result !== 'connected') toast(t('strava_connect_failed'), 'error');
+    }
+    stravaCall<{ connected: boolean; imported: number }>('sync')
+      .then(r => {
+        if (result === 'connected') toast(t('strava_connected_toast', { count: r.imported }));
+        else if (r.imported > 0) toast(t('strava_imported_toast', { count: r.imported }));
+        if (r.imported > 0) refetchUserData();
+      })
+      .catch(e => {
+        console.warn('Strava sync failed', e);
+        if (result === 'connected') toast(t('strava_sync_failed'), 'error');
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // A workout in progress survives closing the app; offer to resume it.

@@ -73,8 +73,9 @@ export interface WorkoutHistory {
   id:string;
   user_id: string;
   planName: string;
-  planId: string;
+  planId: string | null; // null for imported activities (e.g. Strava runs)
   date: string; // ISO string
   exercises: PerformedExercise[];
   duration: number; // in seconds
+  strava_activity_id?: number | null;
 }

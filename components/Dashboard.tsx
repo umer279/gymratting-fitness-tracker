@@ -27,7 +27,8 @@ const Dashboard: React.FC<DashboardProps> = ({ setActiveScreen, onStartWorkout, 
   const nextPlan = useMemo(() => {
     if (state.plans.length === 0) return null;
     if (!latest) return state.plans[0];
-    const lastIndex = state.plans.findIndex(p => p.id === latest.planId);
+    const lastPlanned = state.history.find(h => h.planId && state.plans.some(p => p.id === h.planId));
+    const lastIndex = lastPlanned ? state.plans.findIndex(p => p.id === lastPlanned.planId) : -1;
     return lastIndex === -1 ? state.plans[0] : state.plans[(lastIndex + 1) % state.plans.length];
   }, [state.plans, latest]);
 

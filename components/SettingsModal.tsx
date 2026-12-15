@@ -1,10 +1,87 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useFitness } from '../context/FitnessContext';
 import { AVATARS } from '../constants';
-import { LogOut, ShieldAlert, DownloadCloud, Share, Menu } from 'lucide-react';
+import { LogOut, ShieldAlert, DownloadCloud, Share, Menu, RefreshCw, Unlink } from 'lucide-react';
+import { stravaCall, startStravaConnect, StravaStatus } from '../lib/strava';
+import { formatDate } from '../lib/format';
 import { supabase } from '../lib/supabaseClient';
 import { useLanguage } from '../context/LanguageContext';
 import { Button, Field, Segmented, Sheet, inputClass, useFeedback, cx } from './ui';
+
+const StravaSection: React.FC = () => {
+  const { refetchUserData } = useFitness();
+  const { language, t } = useLanguage();
+  const { confirm, toast } = useFeedback();
+  const [status, setStatus] = useState<StravaStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    stravaCall<StravaStatus>('status').then(setStatus).catch(() => setStatus({ connected: false }));
+  }, []);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try { await fn(); } catch (e) { console.error(e); toast(t('strava_sync_failed'), 'error'); }
+    setBusy(false);
+  };
+
+  const handleSync = () => run(async () => {
+    const r = await stravaCall<{ imported: number }>('sync');
+    toast(r.imported > 0 ? t('strava_imported_toast', { count: r.imported }) : t('strava_up_to_date'));
+    if (r.imported > 0) await refetchUserData();
+    setStatus(await stravaCall<StravaStatus>('status'));
+  });
+
+  const handleDisconnect = async () => {
+    const ok = await confirm({
+      title: t('strava_disconnect_title'),
+      message: t('strava_disconnect_confirm'),
+      confirmLabel: t('strava_disconnect'),
+      cancelLabel: t('cancel_button'),
+      danger: true,
+    });
+    if (ok) run(async () => setStatus(await stravaCall<StravaStatus>('disconnect')));
+  };
+
+  return (
+    <Field label="Strava">
+      <div className="rounded-2xl bg-raised p-4">
+        {!status ? (
+          <p className="text-sm text-muted">{t('loading')}</p>
+        ) : status.connected ? (
+          <>
+            <p className="font-semibold">{t('strava_connected_as', { name: status.athleteName || 'Strava' })}</p>
+            <p className="mt-1 text-sm text-muted">
+              {status.lastActivityAt
+                ? t('strava_last_run', { date: formatDate(status.lastActivityAt, language, { day: 'numeric', month: 'short', year: 'numeric' }) })
+                : t('strava_auto_hint')}
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Button variant="secondary" onClick={handleSync} disabled={busy}>
+                <RefreshCw className={cx('h-4 w-4', busy && 'animate-spin')} />{t('strava_sync_now')}
+              </Button>
+              <Button variant="ghost" onClick={handleDisconnect} disabled={busy}>
+                <Unlink className="h-4 w-4" />{t('strava_disconnect')}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-muted">{t('strava_intro')}</p>
+            <Button
+              block
+              className="mt-3 !bg-[#FC4C02] !text-white"
+              disabled={busy}
+              onClick={() => run(startStravaConnect)}
+            >
+              {t('strava_connect')}
+            </Button>
+          </>
+        )}
+      </div>
+    </Field>
+  );
+};
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -96,6 +173,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
         <Field label={t('settings_language_label')}>
           <Segmented value={language} onChange={setLanguage} options={[{ value: 'it', label: 'Italiano' }, { value: 'en', label: 'English' }]} />
         </Field>
+
+        <StravaSection />
 
         {state.deferredPrompt && (
           <Button variant="secondary" size="lg" block onClick={triggerInstallPrompt}>

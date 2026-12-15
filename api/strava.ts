@@ -1,0 +1,258 @@
+/**
+ * Strava integration, as one Vercel serverless function.
+ *
+ *   POST /api/strava?action=status      -> { connected, athleteName?, lastActivityAt? }
+ *   POST /api/strava?action=connect     -> { url }  (Strava authorization page)
+ *   GET  /api/strava?action=callback    <- Strava redirects here after the user authorizes
+ *   POST /api/strava?action=sync        -> { connected, imported }
+ *   POST /api/strava?action=disconnect  -> { connected: false }
+ *
+ * POST calls carry the user's Supabase session as "Authorization: Bearer <jwt>".
+ * Strava tokens live in public.strava_connections, which has RLS on and no policies,
+ * so only this function (service role) can read them.
+ *
+ * Env: STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET, SUPABASE_SERVICE_ROLE_KEY,
+ *      VITE_SUPABASE_URL (or SUPABASE_URL).
+ */
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+const STRAVA = 'https://www.strava.com';
+const RUN_TYPES = new Set(['Run', 'TrailRun', 'VirtualRun']);
+
+const env = (name: string) => {
+  const v = process.env[name];
+  if (!v) throw new Error(`Missing env var ${name}`);
+  return v;
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+
+const admin = (): SupabaseClient =>
+  createClient(process.env.SUPABASE_URL || env('VITE_SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+const userFrom = async (db: SupabaseClient, req: Request) => {
+  const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+  if (!token) return null;
+  const { data, error } = await db.auth.getUser(token);
+  return error ? null : data.user;
+};
+
+/* ---------- signed OAuth state: "<userId>.<expiry>.<hmac>" ---------- */
+
+const sign = (payload: string) => createHmac('sha256', env('STRAVA_CLIENT_SECRET')).update(payload).digest('base64url');
+
+const makeState = (userId: string) => {
+  const payload = `${userId}.${Date.now() + 10 * 60 * 1000}`;
+  return `${payload}.${sign(payload)}`;
+};
+
+const readState = (state: string | null) => {
+  if (!state) return null;
+  const parts = state.split('.');
+  if (parts.length !== 3) return null;
+  const [userId, exp, mac] = parts;
+  const expected = Buffer.from(sign(`${userId}.${exp}`));
+  const given = Buffer.from(mac);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+  if (Number(exp) < Date.now()) return null;
+  return userId;
+};
+
+const callbackUrl = (req: Request) => `${new URL(req.url).origin}/api/strava?action=callback`;
+
+/* ---------- Strava tokens ---------- */
+
+type Connection = {
+  user_id: string;
+  athlete_id: number;
+  athlete_name: string | null;
+  access_token: string;
+  refresh_token: string;
+  expires_at: number;
+  last_activity_at: string | null;
+};
+
+const tokenRequest = async (params: Record<string, string>) => {
+  const res = await fetch(`${STRAVA}/oauth/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client_id: env('STRAVA_CLIENT_ID'), client_secret: env('STRAVA_CLIENT_SECRET'), ...params }),
+  });
+  if (!res.ok) throw new Error(`Strava token request failed: ${res.status}`);
+  return res.json() as Promise<{ access_token: string; refresh_token: string; expires_at: number; athlete?: { id: number; firstname?: string; lastname?: string } }>;
+};
+
+const freshToken = async (db: SupabaseClient, conn: Connection) => {
+  if (conn.expires_at - 120 > Date.now() / 1000) return conn.access_token;
+  const t = await tokenRequest({ grant_type: 'refresh_token', refresh_token: conn.refresh_token });
+  await db.from('strava_connections')
+    .update({ access_token: t.access_token, refresh_token: t.refresh_token, expires_at: t.expires_at })
+    .eq('user_id', conn.user_id);
+  return t.access_token;
+};
+
+/* ---------- sync ---------- */
+
+type StravaActivity = {
+  id: number;
+  name: string;
+  sport_type?: string;
+  type?: string;
+  start_date: string;
+  moving_time: number;
+  elapsed_time: number;
+  distance: number; // metres
+  total_elevation_gain?: number;
+  average_heartrate?: number;
+};
+
+/** The user's running exercise: an existing cardio exercise called Corsa/Running/Run, or a new "Corsa". */
+const runExerciseId = async (db: SupabaseClient, userId: string) => {
+  const { data } = await db.from('exercises').select('id,name,exerciseType').eq('user_id', userId);
+  const match = (data || []).find(e =>
+    e.exerciseType === 'Cardio' && ['corsa', 'running', 'run'].includes(String(e.name).trim().toLowerCase()));
+  if (match) return match.id as string;
+  const { data: created, error } = await db.from('exercises')
+    .insert({ user_id: userId, name: 'Corsa', category: 'Cardio', exerciseType: 'Cardio' })
+    .select('id').single();
+  if (error) throw error;
+  return created.id as string;
+};
+
+const sync = async (db: SupabaseClient, userId: string) => {
+  const { data: conn } = await db.from('strava_connections').select('*').eq('user_id', userId).maybeSingle<Connection>();
+  if (!conn) return { connected: false, imported: 0 };
+
+  const token = await freshToken(db, conn);
+  // Re-read a day before the last imported run, so nothing at the edge is missed; duplicates are ignored below.
+  const after = conn.last_activity_at ? Math.floor(new Date(conn.last_activity_at).getTime() / 1000) - 86400 : 0;
+
+  const runs: StravaActivity[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const res = await fetch(`${STRAVA}/api/v3/athlete/activities?after=${after}&per_page=200&page=${page}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new Error(`Strava activities request failed: ${res.status}`);
+    const batch = (await res.json()) as StravaActivity[];
+    runs.push(...batch.filter(a => RUN_TYPES.has(a.sport_type || a.type || '')));
+    if (batch.length < 200) break;
+  }
+  if (runs.length === 0) return { connected: true, imported: 0 };
+
+  const exerciseId = await runExerciseId(db, userId);
+  const rows = runs.map(a => {
+    const notes = [
+      'Strava',
+      a.total_elevation_gain ? `D+ ${Math.round(a.total_elevation_gain)} m` : '',
+      a.average_heartrate ? `FC media ${Math.round(a.average_heartrate)} bpm` : '',
+    ].filter(Boolean).join(' · ');
+    return {
+      user_id: userId,
+      planName: a.name || 'Corsa',
+      planId: null,
+      date: a.start_date,
+      duration: a.elapsed_time || a.moving_time,
+      strava_activity_id: a.id,
+      exercises: [{
+        exerciseId,
+        notes,
+        cardioPerformance: { duration: a.moving_time, distance: Math.round(a.distance / 10) / 100 },
+      }],
+    };
+  });
+
+  const { data: inserted, error } = await db.from('history')
+    .upsert(rows, { onConflict: 'user_id,strava_activity_id', ignoreDuplicates: true })
+    .select('id');
+  if (error) throw error;
+
+  const latest = runs.reduce((m, a) => (a.start_date > m ? a.start_date : m), conn.last_activity_at || '');
+  await db.from('strava_connections').update({ last_activity_at: latest }).eq('user_id', userId);
+  return { connected: true, imported: inserted?.length || 0 };
+};
+
+/* ---------- handlers ---------- */
+
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+  if (url.searchParams.get('action') !== 'callback') return json({ error: 'Not found' }, 404);
+
+  const back = (result: string) => Response.redirect(`${url.origin}/?strava=${result}`, 302);
+  const userId = readState(url.searchParams.get('state'));
+  const code = url.searchParams.get('code');
+  if (url.searchParams.get('error') || !code) return back('denied');
+  if (!userId) return back('error');
+  if (!(url.searchParams.get('scope') || '').includes('activity:read')) return back('scope');
+
+  try {
+    const t = await tokenRequest({ grant_type: 'authorization_code', code });
+    const db = admin();
+    const { error } = await db.from('strava_connections').upsert({
+      user_id: userId,
+      athlete_id: t.athlete?.id,
+      athlete_name: [t.athlete?.firstname, t.athlete?.lastname].filter(Boolean).join(' ') || null,
+      access_token: t.access_token,
+      refresh_token: t.refresh_token,
+      expires_at: t.expires_at,
+    });
+    if (error) throw error;
+    return back('connected');
+  } catch (e) {
+    console.error(e);
+    return back('error');
+  }
+}
+
+export async function POST(req: Request) {
+  const action = new URL(req.url).searchParams.get('action');
+  try {
+    const db = admin();
+    const user = await userFrom(db, req);
+    if (!user) return json({ error: 'Unauthorized' }, 401);
+
+    switch (action) {
+      case 'status': {
+        const { data } = await db.from('strava_connections')
+          .select('athlete_name,last_activity_at').eq('user_id', user.id).maybeSingle();
+        return json(data
+          ? { connected: true, athleteName: data.athlete_name, lastActivityAt: data.last_activity_at }
+          : { connected: false });
+      }
+      case 'connect': {
+        const params = new URLSearchParams({
+          client_id: env('STRAVA_CLIENT_ID'),
+          redirect_uri: callbackUrl(req),
+          response_type: 'code',
+          approval_prompt: 'auto',
+          scope: 'activity:read_all',
+          state: makeState(user.id),
+        });
+        return json({ url: `${STRAVA}/oauth/authorize?${params}` });
+      }
+      case 'sync':
+        return json(await sync(db, user.id));
+      case 'disconnect': {
+        const { data: conn } = await db.from('strava_connections').select('*').eq('user_id', user.id).maybeSingle<Connection>();
+        if (conn) {
+          try {
+            const token = await freshToken(db, conn);
+            await fetch(`${STRAVA}/oauth/deauthorize`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+          } catch (e) {
+            console.error('Strava deauthorize failed', e);
+          }
+          await db.from('strava_connections').delete().eq('user_id', user.id);
+        }
+        return json({ connected: false });
+      }
+      default:
+        return json({ error: 'Unknown action' }, 400);
+    }
+  } catch (e) {
+    console.error(e);
+    return json({ error: e instanceof Error ? e.message : 'Server error' }, 500);
+  }
+}

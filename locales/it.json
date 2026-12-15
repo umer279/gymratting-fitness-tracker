@@ -267,5 +267,19 @@
   "export_download": "Scarica",
   "export_copied_toast": "Copiato! Incollalo nella chat dell'IA",
   "export_copy_failed": "Impossibile copiare il testo",
-  "export_share_failed": "Condivisione non riuscita"
+  "export_share_failed": "Condivisione non riuscita",
+  "strava_intro": "Collega Strava per importare in automatico le tue corse nello Storico.",
+  "strava_connect": "Collega Strava",
+  "strava_connected_as": "Collegato come {{name}}",
+  "strava_last_run": "Ultima corsa importata: {{date}}",
+  "strava_auto_hint": "Le nuove corse vengono importate a ogni apertura dell'app.",
+  "strava_sync_now": "Sincronizza",
+  "strava_disconnect": "Scollega",
+  "strava_disconnect_title": "Scollegare Strava?",
+  "strava_disconnect_confirm": "Le corse già importate restano nello Storico.",
+  "strava_connected_toast": "Strava collegato · {{count}} corse importate",
+  "strava_imported_toast": "{{count}} nuove corse da Strava",
+  "strava_up_to_date": "Nessuna nuova corsa",
+  "strava_connect_failed": "Collegamento a Strava non riuscito",
+  "strava_sync_failed": "Sincronizzazione con Strava non riuscita"
 }
