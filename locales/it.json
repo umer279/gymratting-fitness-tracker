@@ -251,5 +251,21 @@
   "an_sessions": "{{n}} sedute",
   "an_total_distance": "Distanza",
   "an_total_time": "Tempo",
-  "an_best_pace": "Passo migliore"
+  "an_best_pace": "Passo migliore",
+  "export_ai_button": "Esporta per IA",
+  "export_ai_title": "Esporta per IA",
+  "export_ai_subtitle": "Copia gli allenamenti in un testo pronto da incollare nella chat di un assistente IA (ChatGPT, Claude, Gemini…) per farli analizzare.",
+  "export_range_last": "Ultimo",
+  "export_range_days": "{{n}} giorni",
+  "export_range_all": "Tutti",
+  "export_include_prompt": "Aggiungi richiesta di analisi",
+  "export_include_prompt_hint": "Mette in testa un'istruzione che chiede all'IA di analizzare progressi, volume e recupero.",
+  "export_preview": "Anteprima · {{count}} allenamenti",
+  "export_empty": "Nessun allenamento in questo periodo.",
+  "export_copy": "Copia",
+  "export_share": "Condividi",
+  "export_download": "Scarica",
+  "export_copied_toast": "Copiato! Incollalo nella chat dell'IA",
+  "export_copy_failed": "Impossibile copiare il testo",
+  "export_share_failed": "Condivisione non riuscita"
 }

@@ -251,5 +251,21 @@
   "an_sessions": "{{n}} sessions",
   "an_total_distance": "Distance",
   "an_total_time": "Time",
-  "an_best_pace": "Best pace"
+  "an_best_pace": "Best pace",
+  "export_ai_button": "Export for AI",
+  "export_ai_title": "Export for AI",
+  "export_ai_subtitle": "Turn your workouts into text you can paste into an AI assistant chat (ChatGPT, Claude, Gemini…) for analysis.",
+  "export_range_last": "Latest",
+  "export_range_days": "{{n}} days",
+  "export_range_all": "All",
+  "export_include_prompt": "Add analysis request",
+  "export_include_prompt_hint": "Starts the text with an instruction asking the AI to review progress, volume and recovery.",
+  "export_preview": "Preview · {{count}} workouts",
+  "export_empty": "No workouts in this period.",
+  "export_copy": "Copy",
+  "export_share": "Share",
+  "export_download": "Download",
+  "export_copied_toast": "Copied! Paste it into the AI chat",
+  "export_copy_failed": "Couldn't copy the text",
+  "export_share_failed": "Sharing failed"
 }

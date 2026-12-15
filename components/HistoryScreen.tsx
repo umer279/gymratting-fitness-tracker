@@ -1,19 +1,142 @@
 import React, { useMemo, useState } from 'react';
 import { useFitness } from '../context/FitnessContext';
 import { WorkoutHistory, ExerciseType } from '../types';
-import { Trash2, RefreshCw, ChevronRight, CalendarDays, Timer, Layers } from 'lucide-react';
+import { Trash2, RefreshCw, ChevronRight, CalendarDays, Timer, Layers, Sparkles, Copy, Share2, Download } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import { Card, EmptyState, IconButton, ScreenHeader, Sheet, useFeedback, cx } from './ui';
+import { Button, Card, Chip, EmptyState, IconButton, ScreenHeader, Sheet, useFeedback, cx } from './ui';
 import { formatDate, formatDuration, formatWorkoutDuration } from '../lib/format';
+import { buildWorkoutExport, filterWorkoutsByRange, ExportRange } from '../lib/exportWorkouts';
 
 const workingSets = (w: WorkoutHistory) => w.exercises.reduce((acc, e) => acc + (e.sets?.filter(s => !s.isWarmup).length || 0), 0);
 const volume = (w: WorkoutHistory) =>
   w.exercises.reduce((acc, e) => acc + (e.sets || []).filter(s => !s.isWarmup).reduce((a, s) => a + s.weight * s.reps, 0), 0);
 
+const copyText = async (text: string) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Fallback for browsers without the async clipboard API (or without permission).
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  }
+};
+
+const ExportSheet: React.FC<{ onClose: () => void; initialWorkouts?: WorkoutHistory[] }> = ({ onClose, initialWorkouts }) => {
+  const { state } = useFitness();
+  const { t, language } = useLanguage();
+  const { toast } = useFeedback();
+  const [range, setRange] = useState<ExportRange>('30');
+  const [includePrompt, setIncludePrompt] = useState(true);
+
+  const workouts = useMemo(
+    () => initialWorkouts ?? filterWorkoutsByRange(state.history, range),
+    [initialWorkouts, state.history, range],
+  );
+  const text = useMemo(
+    () => buildWorkoutExport({ history: workouts, exercises: state.exercises, plans: state.plans, language, includePrompt }),
+    [workouts, state.exercises, state.plans, language, includePrompt],
+  );
+
+  const ranges: { value: ExportRange; label: string }[] = [
+    { value: 'last', label: t('export_range_last') },
+    { value: '7', label: t('export_range_days', { n: 7 }) },
+    { value: '30', label: t('export_range_days', { n: 30 }) },
+    { value: '90', label: t('export_range_days', { n: 90 }) },
+    { value: 'all', label: t('export_range_all') },
+  ];
+
+  const fileName = `gymratting-workouts-${new Date().toISOString().slice(0, 10)}.md`;
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  const handleCopy = async () => {
+    if (await copyText(text)) toast(t('export_copied_toast'));
+    else toast(t('export_copy_failed'), 'error');
+  };
+
+  const handleShare = async () => {
+    try {
+      const file = new File([text], fileName, { type: 'text/markdown' });
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: t('export_ai_title') });
+      else await navigator.share({ text, title: t('export_ai_title') });
+    } catch (e) {
+      if ((e as Error)?.name !== 'AbortError') toast(t('export_share_failed'), 'error');
+    }
+  };
+
+  const handleDownload = () => {
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const empty = workouts.length === 0;
+
+  return (
+    <Sheet
+      title={t('export_ai_title')}
+      onClose={onClose}
+      size="lg"
+      footer={
+        <div className="grid grid-cols-3 gap-2">
+          <Button onClick={handleCopy} disabled={empty}><Copy className="h-4 w-4" />{t('export_copy')}</Button>
+          <Button variant="secondary" onClick={handleShare} disabled={empty || !canShare}><Share2 className="h-4 w-4" />{t('export_share')}</Button>
+          <Button variant="secondary" onClick={handleDownload} disabled={empty}><Download className="h-4 w-4" />{t('export_download')}</Button>
+        </div>
+      }
+    >
+      <p className="mb-4 text-sm text-muted">{t('export_ai_subtitle')}</p>
+
+      {!initialWorkouts && (
+        <div className="-mx-5 mb-4 flex gap-2 overflow-x-auto px-5 pb-1">
+          {ranges.map(r => (
+            <Chip key={r.value} active={range === r.value} onClick={() => setRange(r.value)}>{r.label}</Chip>
+          ))}
+        </div>
+      )}
+
+      <label className="mb-4 flex cursor-pointer items-start gap-3 rounded-2xl bg-raised px-4 py-3">
+        <input
+          type="checkbox"
+          checked={includePrompt}
+          onChange={e => setIncludePrompt(e.target.checked)}
+          className="mt-0.5 h-5 w-5 shrink-0 accent-accent"
+        />
+        <span>
+          <span className="block text-sm font-semibold">{t('export_include_prompt')}</span>
+          <span className="block text-xs text-muted">{t('export_include_prompt_hint')}</span>
+        </span>
+      </label>
+
+      <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted">
+        {t('export_preview', { count: workouts.length })}
+      </p>
+      {empty ? (
+        <p className="rounded-2xl bg-raised px-4 py-6 text-center text-sm text-muted">{t('export_empty')}</p>
+      ) : (
+        <pre className="max-h-[40dvh] overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-raised p-4 font-mono text-xs leading-relaxed text-ink">{text}</pre>
+      )}
+    </Sheet>
+  );
+};
+
 const HistoryDetailSheet: React.FC<{ workout: WorkoutHistory; onClose: () => void }> = ({ workout, onClose }) => {
   const { state, deleteWorkoutFromHistory } = useFitness();
   const { t, language } = useLanguage();
   const { confirm } = useFeedback();
+  const [exporting, setExporting] = useState(false);
   const getExercise = (id: string) => state.exercises.find(e => e.id === id);
 
   const handleDelete = async () => {
@@ -35,8 +158,14 @@ const HistoryDetailSheet: React.FC<{ workout: WorkoutHistory; onClose: () => voi
       title={workout.planName}
       onClose={onClose}
       size="lg"
-      headerAction={<IconButton label={t('delete_label')} tone="danger" onClick={handleDelete}><Trash2 className="h-5 w-5" /></IconButton>}
+      headerAction={
+        <>
+          <IconButton label={t('export_ai_button')} onClick={() => setExporting(true)}><Sparkles className="h-5 w-5" /></IconButton>
+          <IconButton label={t('delete_label')} tone="danger" onClick={handleDelete}><Trash2 className="h-5 w-5" /></IconButton>
+        </>
+      }
     >
+      {exporting && <ExportSheet initialWorkouts={[workout]} onClose={() => setExporting(false)} />}
       <div className="mb-4 grid grid-cols-3 gap-2 text-center">
         {[
           { icon: CalendarDays, value: formatDate(workout.date, language, { day: 'numeric', month: 'short' }) },
@@ -93,6 +222,7 @@ const HistoryScreen: React.FC = () => {
   const { t, language } = useLanguage();
   const [selectedWorkout, setSelectedWorkout] = useState<WorkoutHistory | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -126,11 +256,17 @@ const HistoryScreen: React.FC = () => {
         title={t('history_title')}
         subtitle={t('history_count', { count: state.history.length })}
         actions={
-          <IconButton label={t('refresh_button')} onClick={handleRefresh} disabled={isRefreshing}>
-            <RefreshCw className={cx('h-5 w-5', isRefreshing && 'animate-spin')} />
-          </IconButton>
+          <>
+            <IconButton label={t('export_ai_button')} onClick={() => setIsExporting(true)} disabled={state.history.length === 0}>
+              <Sparkles className="h-5 w-5" />
+            </IconButton>
+            <IconButton label={t('refresh_button')} onClick={handleRefresh} disabled={isRefreshing}>
+              <RefreshCw className={cx('h-5 w-5', isRefreshing && 'animate-spin')} />
+            </IconButton>
+          </>
         }
       />
+      {isExporting && <ExportSheet onClose={() => setIsExporting(false)} />}
       {selectedWorkout && <HistoryDetailSheet workout={selectedWorkout} onClose={() => setSelectedWorkout(null)} />}
 
       <div className="space-y-6 px-4">
