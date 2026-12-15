@@ -2,7 +2,10 @@ import { enterDemo } from '../lib/demo';
 import React, { useState } from 'react';
 import { Lock } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
-import { useLanguage } from '../context/LanguageContext';
+import en from '../locales/en.json';
+
+// The sign-in page is always in English, whatever the device language.
+const t = (key: keyof typeof en): string => en[key];
 
 const inputClass =
     'mt-1.5 block w-full h-14 rounded-2xl bg-raised border border-line px-4 text-ink placeholder:text-faint outline-none transition-colors focus:border-accent';
@@ -11,7 +14,6 @@ const primaryButtonClass =
 const linkButtonClass = 'h-10 text-sm font-semibold text-accent disabled:opacity-50';
 
 const AuthScreen: React.FC = () => {
-    const { t } = useLanguage();
     const [step, setStep] = useState<'email' | 'code'>('email');
     const [email, setEmail] = useState('');
     const [code, setCode] = useState('');
