@@ -65,6 +65,46 @@ export interface CardioSummary {
 
 export interface Bucket { key: string; date: Date; count: number }
 
+/** One run, as used by the running analytics. */
+export interface RunPoint {
+  date: string;
+  distance: number; // km
+  duration: number; // seconds (moving time)
+  pace: number; // seconds per km
+  avgHeartRate?: number;
+  beatsPerKm?: number; // avgHeartRate × minutes per km: fewer beats for the same km = fitter
+}
+
+export interface RunBand {
+  key: string; // e.g. "5-8"
+  min: number; // km, inclusive
+  max: number | null; // km, exclusive; null = no upper bound
+  runs: RunPoint[]; // in the period, oldest first
+  avgPace: number;
+  bestPace: number;
+  bestPaceDate: string;
+  avgDistance: number;
+  changePct: number | null; // pace improvement in %, positive = faster; null with fewer than 2 runs
+  trend: Trend | null;
+  beatsPerKm: number | null; // average in the period
+  beatsChangePct: number | null; // positive = fewer beats per km (more efficient)
+}
+
+export interface RunRecord {
+  key: string; // "1K", "5K", "10K", "half", "marathon"
+  distance: number; // metres
+  time: number; // seconds
+  date: string;
+  history: { date: string; time: number }[]; // every improvement, oldest first
+  inPeriod: boolean; // set (or improved) in the selected period
+}
+
+export interface RunningAnalytics {
+  runs: number; // in the period, at least MIN_RUN_KM long
+  bands: RunBand[];
+  records: RunRecord[];
+}
+
 export interface Analytics {
   workouts: number;
   previousWorkouts: number | null;
@@ -79,7 +119,106 @@ export interface Analytics {
   progress: ExerciseProgress[];
   prs: PrEvent[];
   cardio: CardioSummary[];
+  running: RunningAnalytics;
 }
+
+/* ---------- Running ---------- */
+
+/** Shorter runs (treadmill warm-ups, cool-downs) are left out of the running analytics. */
+export const MIN_RUN_KM = 2;
+
+const RUN_BANDS: { key: string; min: number; max: number | null }[] = [
+  { key: '2-5', min: MIN_RUN_KM, max: 5 },
+  { key: '5-8', min: 5, max: 8 },
+  { key: '8-12', min: 8, max: 12 },
+  { key: '12-18', min: 12, max: 18 },
+  { key: '18+', min: 18, max: null },
+];
+
+const RECORD_DISTANCES: { key: string; distance: number }[] = [
+  { key: '1K', distance: 1000 },
+  { key: '5K', distance: 5000 },
+  { key: '10K', distance: 10000 },
+  { key: 'half', distance: 21097.5 },
+  { key: 'marathon', distance: 42195 },
+];
+
+const RUN_NAME = /\b(corsa|running|run|jogging)\b/i;
+
+/** Pace improvement or efficiency change over a series, smoothing the ends like the strength trend. */
+const seriesChange = (values: number[]): number | null => {
+  if (values.length < 2) return null;
+  const edge = values.length >= 4 ? 2 : 1;
+  const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const startVal = avg(values.slice(0, edge));
+  const endVal = avg(values.slice(-edge));
+  // Lower is better for both pace and beats per km: report the drop as a positive change.
+  return startVal > 0 ? ((startVal - endVal) / startVal) * 100 : 0;
+};
+
+const computeRunning = (sorted: WorkoutHistory[], exercises: Exercise[], inPeriod: (d: string) => boolean): RunningAnalytics => {
+  const runIds = new Set(exercises.filter(e => e.exerciseType === ExerciseType.CARDIO && RUN_NAME.test(e.name)).map(e => e.id));
+  const all: (RunPoint & { bestEfforts?: { distance: number; time: number }[] })[] = [];
+  for (const w of sorted) {
+    for (const pe of w.exercises) {
+      const cp = pe.cardioPerformance;
+      if (!cp || !(runIds.has(pe.exerciseId) || w.strava_activity_id != null)) continue;
+      const distance = Number(cp.distance) || 0;
+      const duration = Number(cp.duration) || 0;
+      if (distance <= 0 || duration <= 0) continue;
+      const pace = duration / distance;
+      const hr = cp.avgHeartRate && cp.avgHeartRate > 0 ? cp.avgHeartRate : undefined;
+      all.push({ date: w.date, distance, duration, pace, avgHeartRate: hr, beatsPerKm: hr ? (hr * pace) / 60 : undefined, bestEfforts: cp.bestEfforts });
+    }
+  }
+
+  // Records: Strava best efforts, or a whole run of (almost exactly) that distance.
+  const records: RunRecord[] = [];
+  for (const target of RECORD_DISTANCES) {
+    const history: { date: string; time: number }[] = [];
+    let best = Infinity;
+    for (const r of all) {
+      let time = Infinity;
+      for (const e of r.bestEfforts || []) {
+        if (Math.abs(e.distance - target.distance) / target.distance < 0.01 && e.time > 0) time = Math.min(time, e.time);
+      }
+      if (Math.abs(r.distance * 1000 - target.distance) / target.distance <= 0.015) time = Math.min(time, r.duration);
+      if (time < best) {
+        best = time;
+        history.push({ date: r.date, time });
+      }
+    }
+    if (history.length === 0) continue;
+    const last = history[history.length - 1];
+    records.push({ key: target.key, distance: target.distance, time: last.time, date: last.date, history, inPeriod: inPeriod(last.date) });
+  }
+
+  const runs = all.filter(r => inPeriod(r.date) && r.distance >= MIN_RUN_KM).map(({ bestEfforts, ...r }) => r);
+  const bands: RunBand[] = [];
+  for (const b of RUN_BANDS) {
+    const inBand = runs.filter(r => r.distance >= b.min && (b.max == null || r.distance < b.max));
+    if (inBand.length === 0) continue;
+    const totalDist = inBand.reduce((a, r) => a + r.distance, 0);
+    const totalTime = inBand.reduce((a, r) => a + r.duration, 0);
+    const best = inBand.reduce((m, r) => (r.pace < m.pace ? r : m), inBand[0]);
+    const withHr = inBand.filter(r => r.beatsPerKm != null);
+    const changePct = seriesChange(inBand.map(r => r.pace));
+    bands.push({
+      ...b,
+      runs: inBand,
+      avgPace: totalTime / totalDist,
+      bestPace: best.pace,
+      bestPaceDate: best.date,
+      avgDistance: totalDist / inBand.length,
+      changePct,
+      trend: changePct == null ? null : changePct >= 2 ? 'up' : changePct <= -2 ? 'down' : 'flat',
+      beatsPerKm: withHr.length ? withHr.reduce((a, r) => a + r.beatsPerKm!, 0) / withHr.length : null,
+      beatsChangePct: seriesChange(withHr.map(r => r.beatsPerKm!)),
+    });
+  }
+
+  return { runs: runs.length, bands, records };
+};
 
 /** Best result of one exercise in one workout. */
 const sessionBest = (sets: { weight: number; reps: number; isWarmup?: boolean }[], mode: 'e1rm' | 'reps') => {
@@ -264,7 +403,15 @@ export const computeAnalytics = (history: WorkoutHistory[], exercises: Exercise[
     progress,
     prs: prs.slice(0, 6),
     cardio,
+    running: computeRunning(sorted, exercises, inPeriod),
   };
+};
+
+/** 1325 s -> "22:05", 5400 s -> "1:30:00". */
+export const formatRaceTime = (seconds: number) => {
+  const s = Math.round(seconds);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
 };
 
 /** 5.5 -> "5,5" in Italian. */

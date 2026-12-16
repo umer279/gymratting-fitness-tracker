@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, ChevronRight, Flame, Info, Lock, Minus, Sparkles, TrendingDown, TrendingUp, Trophy, Zap } from 'lucide-react';
+import { BarChart3, ChevronRight, Flame, Heart, Info, Lock, Medal, Minus, Sparkles, TrendingDown, TrendingUp, Trophy, Zap } from 'lucide-react';
 import { useFitness } from '../context/FitnessContext';
 import { useLanguage } from '../context/LanguageContext';
 import { ExerciseCategory } from '../types';
 import { Button, Card, Chip, EmptyState, ScreenHeader, SectionTitle, Sheet, cx } from './ui';
 import { formatDate, formatWorkoutDuration } from '../lib/format';
-import { Analytics, ExerciseProgress, Period, Trend, computeAnalytics, formatNumber, formatPace } from '../lib/analytics';
+import { Analytics, ExerciseProgress, MIN_RUN_KM, Period, RunBand, RunRecord, Trend, computeAnalytics, formatNumber, formatPace, formatRaceTime } from '../lib/analytics';
 
 interface AnalyticsScreenProps {
   onOpenAiAssistant: (prompt: string) => void;
@@ -49,8 +49,18 @@ const Sparkline: React.FC<{ values: number[]; trend: Trend | null }> = ({ values
   );
 };
 
-/** Line chart of one exercise over time. Tap or drag to read a point. */
-const TrendChart: React.FC<{ points: { date: string; value: number; label: string }[]; unit: string; language: string }> = ({ points, unit, language }) => {
+/**
+ * Line chart of a value over time. Tap or drag to read a point.
+ * `invert` puts lower values on top (e.g. pace, where lower is faster).
+ */
+const TrendChart: React.FC<{
+  points: { date: string; value: number; label: string }[];
+  unit: string;
+  language: string;
+  formatValue?: (v: number) => string;
+  invert?: boolean;
+}> = ({ points, unit, language, formatValue, invert }) => {
+  const fmt = formatValue ?? ((v: number) => formatNumber(v, language));
   const [ref, width] = useWidth();
   const [active, setActive] = useState(points.length - 1);
   useEffect(() => setActive(points.length - 1), [points.length]);
@@ -61,7 +71,7 @@ const TrendChart: React.FC<{ points: { date: string; value: number; label: strin
   const span = Math.max(rawMax - rawMin, rawMax * 0.05, 1);
   const lo = Math.max(0, rawMin - span * 0.25), hi = rawMax + span * 0.25;
   const x = (i: number) => padL + (points.length === 1 ? (width - padL - padR) / 2 : (i / (points.length - 1)) * (width - padL - padR));
-  const y = (v: number) => padT + (1 - (v - lo) / (hi - lo)) * (h - padT - padB);
+  const y = (v: number) => padT + (invert ? (v - lo) / (hi - lo) : 1 - (v - lo) / (hi - lo)) * (h - padT - padB);
   const ticks = [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1];
 
   const pick = (clientX: number, el: SVGSVGElement) => {
@@ -88,7 +98,7 @@ const TrendChart: React.FC<{ points: { date: string; value: number; label: strin
           {ticks.map(tv => (
             <g key={tv}>
               <line x1={padL} x2={width - padR} y1={y(tv)} y2={y(tv)} className="stroke-line" strokeWidth={1} strokeDasharray="2 4" />
-              <text x={padL - 8} y={y(tv) + 4} textAnchor="end" className="fill-faint text-[11px] tabular">{Math.round(tv)}</text>
+              <text x={padL - 8} y={y(tv) + 4} textAnchor="end" className="fill-faint text-[11px] tabular">{formatValue ? formatValue(tv) : Math.round(tv)}</text>
             </g>
           ))}
           <polyline
@@ -106,7 +116,7 @@ const TrendChart: React.FC<{ points: { date: string; value: number; label: strin
       )}
       {width > 0 && (
         <div className="pointer-events-none absolute top-0 -translate-x-1/2 whitespace-nowrap rounded-lg border border-line bg-raised px-2.5 py-1 text-center shadow-lg" style={{ left: tipX }}>
-          <p className="text-sm font-semibold tabular">{formatNumber(p.value, language)} {unit}</p>
+          <p className="text-sm font-semibold tabular">{fmt(p.value)} {unit}</p>
           <p className="text-[11px] text-muted">{formatDate(p.date, language)} · {p.label}</p>
         </div>
       )}
@@ -181,6 +191,126 @@ const ExerciseDetailSheet: React.FC<{ item: ExerciseProgress; onClose: () => voi
   );
 };
 
+/* ---------- Running ---------- */
+
+const bandLabel = (b: { min: number; max: number | null }) => (b.max == null ? `${b.min}+ km` : `${b.min}–${b.max} km`);
+
+const RunBandSheet: React.FC<{ band: RunBand; onClose: () => void }> = ({ band, onClose }) => {
+  const { t, language } = useLanguage();
+  const points = band.runs.map(r => ({ date: r.date, value: r.pace, label: `${formatNumber(r.distance, language, 2)} km` }));
+  const T = band.trend ? trendStyle[band.trend] : null;
+  const recent = band.runs.slice(-Math.min(band.runs.length, band.runs.length >= 4 ? 2 : 1));
+  const recentPace = recent.reduce((a, r) => a + r.duration, 0) / recent.reduce((a, r) => a + r.distance, 0);
+
+  return (
+    <Sheet title={`${t('an_run_band_title')} · ${bandLabel(band)}`} onClose={onClose} size="lg">
+      <div className="space-y-5">
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <p className="text-xs text-muted">{t('an_run_recent_pace')}</p>
+            <p className="font-display text-5xl font-bold leading-none tabular">
+              {formatPace(recentPace)}<span className="ml-1 font-sans text-sm font-semibold text-muted">/km</span>
+            </p>
+          </div>
+          {T && band.changePct != null && (
+            <p className={cx('flex items-center gap-1 text-sm font-semibold', T.className)}>
+              <T.icon className="h-4 w-4" /> {t(band.changePct >= 0 ? 'an_run_faster' : 'an_run_slower', { pct: formatNumber(Math.abs(band.changePct), language) })}
+            </p>
+          )}
+        </div>
+
+        <Card className="p-3">
+          <TrendChart points={points} unit="/km" language={language} formatValue={formatPace} invert />
+        </Card>
+
+        <div className="grid grid-cols-3 gap-2">
+          {[
+            { label: t('an_best_pace'), value: `${formatPace(band.bestPace)} /km`, sub: formatDate(band.bestPaceDate, language) },
+            { label: t('an_run_avg_pace'), value: `${formatPace(band.avgPace)} /km`, sub: '' },
+            { label: t('an_run_avg_distance'), value: `${formatNumber(band.avgDistance, language)} km`, sub: t('an_sessions', { n: band.runs.length }) },
+          ].map(s => (
+            <Card key={s.label} className="px-3 py-3">
+              <p className="text-[11px] text-muted">{s.label}</p>
+              <p className="mt-1 text-sm font-semibold tabular">{s.value}</p>
+              {s.sub && <p className="text-[11px] text-faint">{s.sub}</p>}
+            </Card>
+          ))}
+        </div>
+
+        {band.beatsPerKm != null && (
+          <Card className="flex gap-3 p-3.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-danger/10 text-danger"><Heart className="h-4 w-4" /></span>
+            <div className="min-w-0 flex-1 text-sm">
+              <p className="flex flex-wrap items-baseline gap-x-2">
+                <span className="font-semibold tabular">{formatNumber(band.beatsPerKm, language, 0)} {t('an_run_beats_per_km')}</span>
+                {band.beatsChangePct != null && Math.abs(band.beatsChangePct) >= 1 && (
+                  <span className={cx('text-xs font-semibold', band.beatsChangePct > 0 ? 'text-accent' : 'text-danger')}>
+                    {t(band.beatsChangePct > 0 ? 'an_run_beats_fewer' : 'an_run_beats_more', { pct: formatNumber(Math.abs(band.beatsChangePct), language) })}
+                  </span>
+                )}
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted">{t('an_run_beats_hint')}</p>
+            </div>
+          </Card>
+        )}
+
+        <section>
+          <SectionTitle>{t('an_detail_history')}</SectionTitle>
+          <Card className="divide-y divide-line/60">
+            {[...band.runs].reverse().slice(0, 10).map(r => (
+              <div key={r.date} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+                <span className="text-muted">{formatDate(r.date, language, { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+                <span className="tabular">
+                  {formatNumber(r.distance, language, 2)} km · <span className="font-semibold">{formatPace(r.pace)} /km</span>
+                  {r.avgHeartRate && <span className="ml-2 text-faint">{r.avgHeartRate} bpm</span>}
+                </span>
+              </div>
+            ))}
+          </Card>
+        </section>
+      </div>
+    </Sheet>
+  );
+};
+
+const RunRecordSheet: React.FC<{ record: RunRecord; title: string; onClose: () => void }> = ({ record, title, onClose }) => {
+  const { t, language } = useLanguage();
+  const points = record.history.map(h => ({ date: h.date, value: h.time, label: `${formatPace(h.time / (record.distance / 1000))} /km` }));
+  return (
+    <Sheet title={title} onClose={onClose} size="lg">
+      <div className="space-y-5">
+        <div>
+          <p className="text-xs text-muted">{t('an_run_record_label')} · {formatDate(record.date, language)}</p>
+          <p className="font-display text-5xl font-bold leading-none tabular">{formatRaceTime(record.time)}</p>
+          <p className="mt-1 text-sm text-muted tabular">{formatPace(record.time / (record.distance / 1000))} /km</p>
+        </div>
+        {points.length > 1 && (
+          <Card className="p-3">
+            <TrendChart points={points} unit="" language={language} formatValue={formatRaceTime} invert />
+          </Card>
+        )}
+        <section>
+          <SectionTitle>{t('an_run_record_progression')}</SectionTitle>
+          <Card className="divide-y divide-line/60">
+            {[...record.history].reverse().map((h, i, arr) => {
+              const prev = arr[i + 1];
+              return (
+                <div key={h.date} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+                  <span className="text-muted">{formatDate(h.date, language, { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                  <span className="tabular">
+                    <span className="font-semibold">{formatRaceTime(h.time)}</span>
+                    {prev && <span className="ml-2 text-xs font-semibold text-accent">−{formatRaceTime(prev.time - h.time)}</span>}
+                  </span>
+                </div>
+              );
+            })}
+          </Card>
+        </section>
+      </div>
+    </Sheet>
+  );
+};
+
 /* ---------- Screen ---------- */
 
 const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onOpenAiAssistant }) => {
@@ -188,6 +318,8 @@ const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onOpenAiAssistant }) 
   const { t, tCategory, language } = useLanguage();
   const [period, setPeriod] = useState<Period>('3m');
   const [detail, setDetail] = useState<ExerciseProgress | null>(null);
+  const [bandDetail, setBandDetail] = useState<RunBand | null>(null);
+  const [recordDetail, setRecordDetail] = useState<RunRecord | null>(null);
   const [showAllProgress, setShowAllProgress] = useState(false);
   const isAiEnabled = (import.meta as any).env.VITE_GEMINI_API_KEY;
 
@@ -227,6 +359,7 @@ const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onOpenAiAssistant }) 
   const volumeMax = Math.max(24, ...a.muscleSets.map(m => m.perWeek));
   const progressShown = showAllProgress ? a.progress : a.progress.slice(0, 6);
   const workoutDelta = a.previousWorkouts != null ? a.workouts - a.previousWorkouts : null;
+  const recordName = (key: string) => (key === 'half' ? t('an_run_half') : key === 'marathon' ? t('an_run_marathon') : key);
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -416,11 +549,75 @@ const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onOpenAiAssistant }) 
                 </Card>
               </section>
             )}
+
+            {/* Running: pace per distance band */}
+            {a.running.bands.length > 0 && (
+              <section>
+                <SectionTitle>{t('an_run_bands_title')}</SectionTitle>
+                <Card className="divide-y divide-line/60">
+                  {a.running.bands.map(b => {
+                    const T = b.trend ? trendStyle[b.trend] : null;
+                    return (
+                      <button key={b.key} type="button" onClick={() => setBandDetail(b)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors active:bg-raised">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-semibold">{bandLabel(b)}</p>
+                          <p className="mt-0.5 flex items-center gap-1.5 text-xs">
+                            <span className="text-muted">{t('an_sessions', { n: b.runs.length })}</span>
+                            {T && b.changePct != null
+                              ? <span className={cx('flex items-center gap-1 font-semibold', T.className)}><T.icon className="h-3.5 w-3.5" />{signed(b.changePct, language)}%</span>
+                              : <span className="text-faint">· {t('an_need_more')}</span>}
+                          </p>
+                        </div>
+                        {/* Negated so a faster pace draws higher. */}
+                        <Sparkline values={b.runs.map(r => -r.pace)} trend={b.trend} />
+                        <p className="w-20 shrink-0 text-right font-display text-2xl font-bold tabular">
+                          {formatPace(b.avgPace)}<span className="ml-0.5 font-sans text-[11px] font-semibold text-muted">/km</span>
+                        </p>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-faint" />
+                      </button>
+                    );
+                  })}
+                </Card>
+                <p className="mt-2 text-xs leading-relaxed text-faint">{t('an_run_bands_hint', { km: MIN_RUN_KM })}</p>
+              </section>
+            )}
+
+            {/* Running records */}
+            {a.running.records.length > 0 && (
+              <section>
+                <SectionTitle>{t('an_run_records_title')}</SectionTitle>
+                <Card className="divide-y divide-line/60">
+                  {a.running.records.map(r => {
+                    const prev = r.history.length > 1 ? r.history[r.history.length - 2] : null;
+                    return (
+                      <button key={r.key} type="button" onClick={() => setRecordDetail(r)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors active:bg-raised">
+                        <span className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-xl', r.inPeriod ? 'bg-accent/15 text-accent' : 'bg-raised text-muted')}><Medal className="h-4 w-4" /></span>
+                        <div className="min-w-0 flex-1">
+                          <p className="flex items-center gap-2 truncate font-semibold">
+                            {recordName(r.key)}
+                            {r.inPeriod && <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent">{t('an_run_record_new')}</span>}
+                          </p>
+                          <p className="text-xs text-muted">{formatPace(r.time / (r.distance / 1000))} /km · {formatDate(r.date, language)}</p>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <p className="font-display text-2xl font-bold tabular">{formatRaceTime(r.time)}</p>
+                          {prev && <p className="text-[11px] font-semibold text-accent tabular">−{formatRaceTime(prev.time - r.time)}</p>}
+                        </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-faint" />
+                      </button>
+                    );
+                  })}
+                </Card>
+                <p className="mt-2 text-xs leading-relaxed text-faint">{t('an_run_records_hint')}</p>
+              </section>
+            )}
           </>
         )}
       </div>
 
       {detail && <ExerciseDetailSheet item={detail} onClose={() => setDetail(null)} />}
+      {bandDetail && <RunBandSheet band={bandDetail} onClose={() => setBandDetail(null)} />}
+      {recordDetail && <RunRecordSheet record={recordDetail} title={recordName(recordDetail.key)} onClose={() => setRecordDetail(null)} />}
     </div>
   );
 };

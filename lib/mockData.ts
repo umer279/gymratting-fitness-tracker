@@ -126,6 +126,33 @@ export const buildMockData = (userId: string, language = 'it') => {
       },
     }],
   });
+  // ~12 weeks of Strava runs of different lengths, getting a little faster and more efficient.
+  const runPlan = [6, 10, 5.2, 8.5, 12, 6.5, 15, 5, 9, 10.1, 18.4, 7, 13, 5.1, 21.2, 8, 10, 6.2, 16, 5];
+  runPlan.forEach((km, i) => {
+    const day = 83 - i * 4;
+    const progress = i / (runPlan.length - 1); // 0 → 1 over the 12 weeks
+    // Easy pace slows ~6 s/km for every 5 km of distance; fitness takes ~25 s/km off over the block.
+    const pace = 375 + Math.min(km, 22) * 1.2 - progress * 25 + ((i * 7) % 5) * 2;
+    const hr = Math.round(160 - progress * 7 + Math.min(km, 22) * 0.3);
+    const duration = Math.round(pace * km);
+    const efforts = [
+      { name: '1K', distance: 1000, time: Math.round(pace * 0.94) },
+      ...(km >= 5 ? [{ name: '5K', distance: 5000, time: Math.round(pace * 5 * (km < 6 ? 0.985 : 0.97)) }] : []),
+      ...(km >= 10 ? [{ name: '10K', distance: 10000, time: Math.round(pace * 10 * (km < 11 ? 0.99 : 0.985)) }] : []),
+      ...(km >= 21.1 ? [{ name: 'Half-Marathon', distance: 21097, time: Math.round(pace * 21.0975) }] : []),
+    ];
+    history.push({
+      id: `strava-run${i}`, user_id: userId, planId: null, planName: tr('Corsa'), date: daysAgo(day), duration: duration + 30,
+      strava_activity_id: 1000 + i,
+      exercises: [{
+        exerciseId: 'e12',
+        cardioPerformance: {
+          duration, distance: km, elapsedTime: duration + 30, elevationGain: Math.round(km * 6), avgHeartRate: hr, maxHeartRate: hr + 18,
+          avgCadence: 160, detailed: true, bestEfforts: efforts,
+        },
+      }],
+    });
+  });
   history.sort((a, b) => +new Date(b.date) - +new Date(a.date));
 
   return { exercises, plans, history };
