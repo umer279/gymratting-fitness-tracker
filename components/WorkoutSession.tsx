@@ -2,11 +2,13 @@ import { IS_DEMO } from '../lib/demo';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { WorkoutPlan, PerformedSet, PerformedExercise, PlanExercise, ExerciseType } from '../types';
 import { useFitness } from '../context/FitnessContext';
-import { ChevronLeft, ChevronRight, Check, ListOrdered, ArrowUp, ArrowDown, Replace, Trash2, X, Plus, Minus, StickyNote, Flag } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Check, ListOrdered, ArrowUp, ArrowDown, Replace, Trash2, X, Plus, Minus, StickyNote, Flag, Timer, TrendingUp } from 'lucide-react';
 import ExerciseSelectionModal from './ExerciseSelectionModal';
 import { useLanguage } from '../context/LanguageContext';
 import { Button, IconButton, Sheet, cx, useFeedback } from './ui';
 import { formatClock, formatDuration } from '../lib/format';
+import { suggestProgression } from '../lib/progression';
+import { clampRest, getRest, setRest, signalRestOver, unlockSound } from '../lib/restTimer';
 
 interface WorkoutSessionProps {
   plan: WorkoutPlan;
@@ -25,6 +27,8 @@ interface ActiveSessionState {
   cardioSessionData: Record<string, CardioSessionData>;
   sessionNotes: Record<string, string>;
   startTime: number;
+  // Rest timer between sets (kept here so it survives a reload).
+  rest?: { exerciseId: string; endsAt: number; total: number } | null;
 }
 
 // The demo keeps its own key, so it never touches a real workout in progress on the same device.
@@ -78,10 +82,91 @@ const EditSessionSheet: React.FC<{
   );
 };
 
+/** Countdown shown above the bottom bar after a set. Vibrates and beeps when it ends. */
+const RestTimerBar: React.FC<{
+  rest: { endsAt: number; total: number };
+  onAdjust: (delta: number) => void;
+  onClose: () => void;
+}> = ({ rest, onAdjust, onClose }) => {
+  const { t } = useLanguage();
+  const [now, setNow] = useState(Date.now());
+  const signalled = useRef(false);
+  const remaining = Math.ceil((rest.endsAt - now) / 1000);
+  const over = remaining <= 0;
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => { signalled.current = rest.endsAt <= Date.now(); }, [rest.endsAt]);
+  useEffect(() => {
+    if (!over || signalled.current) return;
+    signalled.current = true;
+    signalRestOver();
+  }, [over]);
+  // Hide a few seconds after the end.
+  useEffect(() => {
+    if (!over) return;
+    const timer = setTimeout(onClose, Math.max(0, rest.endsAt + 5000 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [over, rest.endsAt, onClose]);
+
+  const pct = over ? 100 : Math.min(100, ((rest.total - remaining) / rest.total) * 100);
+  return (
+    <div className="fixed inset-x-0 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-30 px-4" role="timer" aria-live="polite">
+      <div className={cx('relative mx-auto max-w-xl overflow-hidden rounded-2xl border shadow-lg', over ? 'border-accent bg-accent text-accent-ink' : 'border-line bg-raised')}>
+        {!over && <div className="absolute inset-y-0 left-0 bg-accent/15 transition-[width] duration-300" style={{ width: `${pct}%` }} />}
+        <div className="relative flex items-center gap-2 py-2 pl-4 pr-2">
+          <Timer className="h-5 w-5 shrink-0" />
+          <p className="min-w-0 flex-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] opacity-70">{over ? t('rest_over') : t('rest_label')}</span>
+            <span className="font-display text-2xl font-bold leading-none tabular">{over ? t('rest_go') : formatClock(remaining)}</span>
+          </p>
+          {!over && (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => onAdjust(-15)} aria-label={t('rest_minus_label')}>−15</Button>
+              <Button variant="secondary" size="sm" onClick={() => onAdjust(15)} aria-label={t('rest_plus_label')}>+15</Button>
+            </>
+          )}
+          <IconButton label={t('rest_skip_label')} onClick={onClose} className="h-10 w-10"><X className="h-5 w-5" /></IconButton>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/** Keeps the screen on while the workout is open (where the browser allows it). */
+const useWakeLock = () => {
+  useEffect(() => {
+    const nav = navigator as any;
+    if (!nav.wakeLock?.request) return;
+    let lock: any = null;
+    let cancelled = false;
+    const acquire = async () => {
+      if (document.visibilityState !== 'visible' || lock) return;
+      try {
+        lock = await nav.wakeLock.request('screen');
+        if (cancelled) { lock.release(); return; }
+        lock.addEventListener?.('release', () => { lock = null; });
+      } catch { /* refused, e.g. battery saver */ }
+    };
+    // The lock is dropped when the app goes to the background: take it again on return.
+    const onVisible = () => { if (document.visibilityState === 'visible') acquire(); };
+    acquire();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      lock?.release?.();
+    };
+  }, []);
+};
+
 const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
   const { state, addWorkoutToHistory } = useFitness();
   const { t, tCategory } = useLanguage();
-  const { confirm } = useFeedback();
+  const { confirm, toast } = useFeedback();
+  useWakeLock();
 
   const [sessionState, setSessionState] = useState<ActiveSessionState>(() => {
     try {
@@ -169,6 +254,23 @@ const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
   const setIndex = (index: number) =>
     setSessionState(s => ({ ...s, currentExerciseIndex: Math.min(Math.max(0, index), s.sessionExercises.length - 1) }));
 
+  const startRest = (exerciseId: string) => {
+    unlockSound();
+    const total = getRest(exerciseId);
+    setSessionState(s => ({ ...s, rest: { exerciseId, endsAt: Date.now() + total * 1000, total } }));
+  };
+  const adjustRest = (delta: number) => {
+    setSessionState(s => {
+      if (!s.rest) return s;
+      const total = clampRest(s.rest.total + delta);
+      setRest(s.rest.exerciseId, total); // remembered for this exercise next time
+      return { ...s, rest: { ...s.rest, total, endsAt: s.rest.endsAt + (total - s.rest.total) * 1000 } };
+    });
+  };
+  const closeRest = React.useCallback(() => setSessionState(s => (s.rest ? { ...s, rest: null } : s)), []);
+  // Reps value when the field got focus: a changed value on blur means a set was just logged.
+  const repsOnFocus = useRef('');
+
   const handleStrengthChange = (exerciseId: string, setIdx: number, field: 'weight' | 'reps', value: string) => {
     setSessionState(current => {
       const exerciseSets = [...(current.strengthSessionData[exerciseId] || [])];
@@ -206,6 +308,16 @@ const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
     setSessionState(current => {
       const exerciseSets = [...(current.strengthSessionData[exerciseId] || [])];
       exerciseSets[setIdx] = { weight, reps };
+      return { ...current, strengthSessionData: { ...current.strengthSessionData, [exerciseId]: exerciseSets } };
+    });
+    startRest(exerciseId);
+  };
+
+  /** Put the suggested weight in the working sets not done yet. */
+  const applyWeight = (exerciseId: string, weight: number, warmups: number) => {
+    setSessionState(current => {
+      const exerciseSets = (current.strengthSessionData[exerciseId] || []).map((s, i) =>
+        i >= warmups && !(parseInt(s.reps, 10) > 0) ? { ...s, weight: String(weight) } : s);
       return { ...current, strengthSessionData: { ...current.strengthSessionData, [exerciseId]: exerciseSets } };
     });
   };
@@ -264,13 +376,14 @@ const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
     setIsSaving(true);
     const performedExercises = buildPerformedExercises();
     if (performedExercises.length > 0) {
-      await addWorkoutToHistory({
+      const result = await addWorkoutToHistory({
         planId: plan.id,
         planName: plan.name,
         date: new Date().toISOString(),
         duration: Math.floor((Date.now() - startTime) / 1000),
         exercises: performedExercises,
       });
+      if (result === 'queued') toast(t('workout_saved_offline'));
     }
     localStorage.removeItem(SESSION_STORAGE_KEY);
     onFinish(performedExercises.length > 0);
@@ -402,6 +515,9 @@ const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
     : undefined;
   const isStrength = currentExercise.exerciseType === ExerciseType.STRENGTH;
   const note = sessionNotes[currentExercise.id] || '';
+  const progression = isStrength
+    ? suggestProgression(previousPerformance?.sets, currentPlanExercise.repRange, currentPlanExercise.numberOfSets)
+    : null;
 
   const target = isStrength
     ? [
@@ -415,7 +531,7 @@ const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
     'h-12 w-full min-w-0 rounded-xl bg-raised text-center text-lg font-semibold tabular text-ink placeholder:text-faint/70 outline-none border border-transparent focus:border-accent transition-colors';
 
   return (
-    <div className="min-h-[100dvh] pb-[calc(6rem+env(safe-area-inset-bottom))]">
+    <div className={cx('min-h-[100dvh]', sessionState.rest ? 'pb-[calc(12rem+env(safe-area-inset-bottom))]' : 'pb-[calc(6rem+env(safe-area-inset-bottom))]')}>
       {isEditingSession && (
         <EditSessionSheet
           exercises={sessionExercises}
@@ -500,6 +616,20 @@ const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
           <h1 className="mt-1 font-display text-4xl font-bold uppercase leading-[0.95] tracking-tight">{currentExercise.name}</h1>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="rounded-lg bg-raised px-2.5 py-1 text-sm font-semibold tabular">{target}</span>
+            {progression?.kind === 'weight' && (
+              <button
+                type="button"
+                onClick={() => applyWeight(currentExercise.id, progression.weight, numberOfWarmupSets)}
+                className="flex items-center gap-1 rounded-lg bg-accent/15 px-2.5 py-1 text-sm font-semibold text-accent tabular active:scale-95"
+              >
+                <TrendingUp className="h-4 w-4" />{t('progression_weight', { kg: String(progression.weight).replace('.', ',') })}
+              </button>
+            )}
+            {progression?.kind === 'reps' && (
+              <span className="flex items-center gap-1 rounded-lg bg-accent/15 px-2.5 py-1 text-sm font-semibold text-accent tabular">
+                <TrendingUp className="h-4 w-4" />{t('progression_reps', { reps: progression.reps })}
+              </span>
+            )}
             {previousPerformance && !isStrength && previousPerformance.cardioPerformance && (
               <span className="rounded-lg bg-raised px-2.5 py-1 text-sm text-muted tabular">
                 {t('workout_session_previous_performance_title')}: {formatDuration(previousPerformance.cardioPerformance.duration)}
@@ -553,7 +683,8 @@ const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
                       aria-label={`${t('table_header_reps')} ${label}`}
                       placeholder={prevSet ? String(prevSet.reps) : '–'}
                       value={set.reps}
-                      onFocus={e => e.currentTarget.select()}
+                      onFocus={e => { repsOnFocus.current = set.reps; e.currentTarget.select(); }}
+                      onBlur={e => { if (e.currentTarget.value && e.currentTarget.value !== repsOnFocus.current) startRest(currentExercise.id); }}
                       onChange={e => handleStrengthChange(currentExercise.id, setIdx, 'reps', e.target.value.replace(/\D/g, ''))}
                       className={numberInput}
                     />
@@ -623,6 +754,8 @@ const WorkoutSession: React.FC<WorkoutSessionProps> = ({ plan, onFinish }) => {
           )}
         </div>
       </div>
+
+      {sessionState.rest && <RestTimerBar key={sessionState.rest.endsAt - sessionState.rest.total * 1000} rest={sessionState.rest} onAdjust={adjustRest} onClose={closeRest} />}
 
       {/* Bottom navigation */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line/60 bg-bg/95 backdrop-blur-md pb-safe">

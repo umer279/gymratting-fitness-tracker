@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useFitness } from '../context/FitnessContext';
 import { AVATARS } from '../constants';
-import { LogOut, ShieldAlert, DownloadCloud, Share, Menu, RefreshCw, Unlink } from 'lucide-react';
+import { LogOut, ShieldAlert, DownloadCloud, Share, Menu, RefreshCw, Unlink, Download, Upload } from 'lucide-react';
+import { buildBackup, parseBackup, rowsToRestore } from '../lib/backup';
 import { stravaCall, startStravaConnect, StravaStatus } from '../lib/strava';
 import { formatDate } from '../lib/format';
 import { IS_DEMO, exitDemo } from '../lib/demo';
@@ -79,6 +80,77 @@ const StravaSection: React.FC = () => {
             </Button>
           </>
         )}
+      </div>
+    </Field>
+  );
+};
+
+/** Download every exercise, plan and workout as one JSON file, or add back what a file has. */
+const BackupSection: React.FC = () => {
+  const { state, restoreBackup } = useFitness();
+  const { t } = useLanguage();
+  const { confirm, toast } = useFeedback();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleDownload = () => {
+    const backup = buildBackup(state);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gymratting-backup-${backup.exportedAt.slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleFile = async (file: File | undefined) => {
+    if (fileRef.current) fileRef.current.value = '';
+    if (!file) return;
+    let rows;
+    try {
+      rows = rowsToRestore(parseBackup(await file.text()), state);
+    } catch (e) {
+      toast(t((e as Error).message === 'newer_version' ? 'backup_newer_version' : 'backup_invalid_file'), 'error');
+      return;
+    }
+    const total = rows.exercises.length + rows.plans.length + rows.history.length;
+    if (total === 0) {
+      toast(t('backup_nothing_new'));
+      return;
+    }
+    const ok = await confirm({
+      title: t('backup_restore_title'),
+      message: t('backup_restore_message', { exercises: rows.exercises.length, plans: rows.plans.length, workouts: rows.history.length }),
+      confirmLabel: t('backup_restore_button'),
+      cancelLabel: t('cancel_button'),
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await restoreBackup(rows);
+      toast(t('backup_restored_toast', { count: total }));
+    } catch (e) {
+      console.error(e);
+      toast(t('backup_restore_failed'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Field label={t('backup_label')}>
+      <div className="rounded-2xl bg-raised p-4">
+        <p className="text-sm leading-relaxed text-muted">
+          {t('backup_intro', { exercises: state.exercises.length, plans: state.plans.length, workouts: state.history.length })}
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Button variant="secondary" onClick={handleDownload} disabled={busy}><Download className="h-4 w-4" />{t('backup_download')}</Button>
+          <Button variant="secondary" onClick={() => fileRef.current?.click()} disabled={busy}>
+            <Upload className="h-4 w-4" />{busy ? t('backup_restoring') : t('backup_restore_button')}
+          </Button>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-faint">{t('backup_restore_hint')}</p>
+        <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={e => handleFile(e.target.files?.[0])} />
       </div>
     </Field>
   );
@@ -177,6 +249,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
         </Field>
 
         {!IS_DEMO && <StravaSection />}
+
+        <BackupSection />
 
         {state.deferredPrompt && (
           <Button variant="secondary" size="lg" block onClick={triggerInstallPrompt}>

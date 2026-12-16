@@ -6,6 +6,7 @@ import { AVATARS } from '../constants';
 import { buildMockData } from '../lib/mockData';
 import { IS_DEMO } from '../lib/demo';
 import { useLanguage } from './LanguageContext';
+import { addPending, mergePending, readPending, removePending } from '../lib/offlineQueue';
 
 // Combined state
 interface FitnessState {
@@ -84,7 +85,7 @@ const fitnessReducer = (state: FitnessState, action: FitnessAction): FitnessStat
     case 'DELETE_PLAN':
       return { ...state, plans: state.plans.filter(p => p.id !== action.payload) };
     case 'ADD_WORKOUT_TO_HISTORY':
-      return { ...state, history: [action.payload, ...state.history].sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()) };
+      return { ...state, history: [action.payload, ...state.history.filter(h => h.id !== action.payload.id)].sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()) };
     case 'DELETE_WORKOUT_FROM_HISTORY':
       return { ...state, history: state.history.filter(h => h.id !== action.payload) };
     case 'SET_DEFERRED_PROMPT':
@@ -114,7 +115,9 @@ const FitnessContext = createContext<{
   addPlan: (plan: Omit<WorkoutPlan, 'id' | 'user_id'>) => Promise<void>;
   updatePlan: (plan: WorkoutPlan) => Promise<void>;
   deletePlan: (id: string) => Promise<void>;
-  addWorkoutToHistory: (workout: Omit<WorkoutHistory, 'id' | 'user_id'>) => Promise<void>;
+  /** 'queued' = kept on the device and sent later (no network or server error). */
+  addWorkoutToHistory: (workout: Omit<WorkoutHistory, 'id' | 'user_id'>) => Promise<'saved' | 'queued'>;
+  restoreBackup: (rows: { exercises: Exercise[]; plans: WorkoutPlan[]; history: WorkoutHistory[] }) => Promise<void>;
   deleteWorkoutFromHistory: (id: string) => Promise<void>;
   deleteAccount: () => Promise<void>;
   refetchUserData: () => Promise<void>;
@@ -257,6 +260,20 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
   }, []);
 
 
+  /** Sends workouts saved on the device while offline. Returns how many were sent. */
+  const flushPending = useCallback(async (): Promise<number> => {
+    if (isMockMode() || !state.user) return 0;
+    const pending = readPending(state.user.id);
+    if (pending.length === 0) return 0;
+    const { error } = await supabase.from('history').upsert(pending, { onConflict: 'id', ignoreDuplicates: true });
+    if (error) {
+      console.error('Pending workouts not sent yet', error);
+      return 0;
+    }
+    removePending(pending.map(w => w.id));
+    return pending.length;
+  }, [state.user]);
+
   const fetchUserData = useCallback(async () => {
       // Sample data lives in memory only: never replace it with a database read.
       if (isMockMode()) return;
@@ -288,7 +305,8 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
       dispatch({ type: 'SET_USER_DATA', payload: {
           exercises: exercisesRes.data || [],
           plans: plansRes.data || [],
-          history: (historyRes.data || []).sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+          // Workouts still waiting to be sent stay visible.
+          history: mergePending(historyRes.data || [], readPending(state.user.id)),
       }});
     }, [state.user]);
 
@@ -301,8 +319,19 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
   useEffect(() => {
     // In mock/demo mode, don't fetch data from supabase, just use local state
     if (isMockMode()) return;
-    fetchUserData();
-  }, [state.user, fetchUserData]);
+    (async () => {
+      await flushPending();
+      await fetchUserData();
+    })();
+  }, [state.user, fetchUserData, flushPending]);
+
+  // Send queued workouts as soon as the network is back.
+  useEffect(() => {
+    if (isMockMode()) return;
+    const onOnline = async () => { if (await flushPending()) await fetchUserData(); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [flushPending, fetchUserData]);
   
   const triggerInstallPrompt = async () => {
     if (state.deferredPrompt) {
@@ -433,21 +462,56 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
     if (error) console.error("Error deleting plan", error);
   };
 
-  const addWorkoutToHistory = async (workout: Omit<WorkoutHistory, 'id' | 'user_id'>) => {
-    if (!state.user) return;
+  const addWorkoutToHistory = async (workout: Omit<WorkoutHistory, 'id' | 'user_id'>): Promise<'saved' | 'queued'> => {
+    if (!state.user) return 'queued';
+    // The id is made here, so sending the same workout again later can't create a duplicate.
+    const row: WorkoutHistory = { ...workout, id: crypto.randomUUID(), user_id: state.user.id };
     if (isMockMode()) {
-        console.log("DEV MODE: Adding workout to history locally.");
-        const newHistory: WorkoutHistory = { ...workout, id: crypto.randomUUID(), user_id: state.user.id };
-        dispatch({ type: 'ADD_WORKOUT_TO_HISTORY', payload: newHistory });
-        return;
+        dispatch({ type: 'ADD_WORKOUT_TO_HISTORY', payload: row });
+        return 'saved';
     }
-    const { data, error } = await supabase.from('history').insert({ ...workout, user_id: state.user.id }).select().single();
-    if (error) console.error("Error adding workout", error);
-    else if (data) dispatch({ type: 'ADD_WORKOUT_TO_HISTORY', payload: data });
+    // Keep it on the device first: if the page closes mid-request, nothing is lost.
+    addPending(row);
+    dispatch({ type: 'ADD_WORKOUT_TO_HISTORY', payload: row });
+    try {
+      // Weak signal in the gym: don't keep the user waiting, the queue sends it later anyway.
+      const request = supabase.from('history').upsert(row, { onConflict: 'id', ignoreDuplicates: true }).select().maybeSingle();
+      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 10000));
+      const { data, error } = await Promise.race([request, timeout]);
+      if (error) throw error;
+      removePending([row.id]);
+      if (data) dispatch({ type: 'ADD_WORKOUT_TO_HISTORY', payload: data });
+      return 'saved';
+    } catch (e) {
+      console.error('Workout kept on the device, will be sent later', e);
+      return 'queued';
+    }
+  };
+
+  /** Adds the rows of a backup (only ones the account doesn't have yet), then reloads everything. */
+  const restoreBackup = async (rows: { exercises: Exercise[]; plans: WorkoutPlan[]; history: WorkoutHistory[] }) => {
+    if (!state.user) return;
+    const mine = <T extends { user_id: string }>(xs: T[]) => xs.map(x => ({ ...x, user_id: state.user!.id }));
+    if (isMockMode()) {
+      dispatch({ type: 'SET_USER_DATA', payload: {
+        exercises: [...state.exercises, ...mine(rows.exercises)],
+        plans: [...state.plans, ...mine(rows.plans)],
+        history: mergePending(state.history, mine(rows.history)),
+      }});
+      return;
+    }
+    // Exercises first: plans and workouts refer to them.
+    for (const [table, data] of [['exercises', rows.exercises], ['plans', rows.plans], ['history', rows.history]] as const) {
+      if (data.length === 0) continue;
+      const { error } = await supabase.from(table).upsert(mine(data as any[]), { onConflict: 'id', ignoreDuplicates: true });
+      if (error) throw error;
+    }
+    await fetchUserData();
   };
   
   const deleteWorkoutFromHistory = async (id: string) => {
     dispatch({ type: 'DELETE_WORKOUT_FROM_HISTORY', payload: id });
+    removePending([id]);
     if (isMockMode()) {
         console.log("DEV MODE: Deleting workout from history locally.");
         return;
@@ -475,7 +539,7 @@ export const FitnessProvider: React.FC<{ children: ReactNode }> = ({ children })
   };
 
   return (
-    <FitnessContext.Provider value={{ state, dispatch, updateProfile, addExercise, updateExercise, deleteExercise, addPlan, updatePlan, deletePlan, addWorkoutToHistory, deleteWorkoutFromHistory, deleteAccount, refetchUserData: fetchUserData, triggerInstallPrompt, getAiFitnessCoachResponse }}>
+    <FitnessContext.Provider value={{ state, dispatch, updateProfile, addExercise, updateExercise, deleteExercise, addPlan, updatePlan, deletePlan, addWorkoutToHistory, restoreBackup, deleteWorkoutFromHistory, deleteAccount, refetchUserData: fetchUserData, triggerInstallPrompt, getAiFitnessCoachResponse }}>
       {children}
     </FitnessContext.Provider>
   );

@@ -70,7 +70,7 @@ export const buildMockData = (userId: string, language = 'it') => {
       { id: 'e2', base: 24, step: 0.5, reps: [10, 9, 8] },
       { id: 'e3', base: 37.5, step: 0.75, reps: [9, 8, 8] },
       { id: 'e4', base: 8, step: 0.2, reps: [15, 13, 12] },
-      { id: 'e5', base: 25, step: 0.6, reps: [12, 11, 10] },
+      { id: 'e5', base: 25, step: 0.6, reps: [12, 12, 12] },
     ],
     p2: [
       { id: 'e6', base: 0, step: 0, reps: [8, 8, 7, 6], warmups: 1 },
