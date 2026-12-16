@@ -311,6 +311,103 @@ const RunRecordSheet: React.FC<{ record: RunRecord; title: string; onClose: () =
   );
 };
 
+
+/* ---------- PROTOTYPE: Road to ---------- */
+import { Check, Flag, Target } from 'lucide-react';
+
+const RoadToProto: React.FC<{ history: any[]; records: RunRecord[] }> = ({ history, records }) => {
+  const [goal, setGoal] = useState<'half' | 'marathon'>('half');
+  const DAY = 86400000, now = Date.now();
+  const runs = history.filter(w => w.strava_activity_id != null).map(w => ({ date: w.date, km: w.exercises[0].cardioPerformance.distance as number }));
+  const last = (days: number) => runs.filter(r => now - +new Date(r.date) <= days * DAY);
+  const weekly = last(28).reduce((a, r) => a + r.km, 0) / 4;
+  const perWeek = last(28).length / 4;
+  const longest = Math.max(0, ...last(42).map(r => r.km));
+  const cfg = goal === 'half'
+    ? { name: 'Mezza maratona', dist: 21097.5, weekly: 30, long: 18, perWeek: 3, miles: [10, 15, 18, 21.1] }
+    : { name: 'Maratona', dist: 42195, weekly: 50, long: 30, perWeek: 4, miles: [21.1, 25, 30, 35, 42.2] };
+  // Riegel from the best recent 5K/10K/half.
+  const src = records.filter(r => r.key !== '1K' && r.distance < cfg.dist).map(r => ({ r, pred: r.time * Math.pow(cfg.dist / r.distance, 1.06) })).sort((a, b) => a.pred - b.pred)[0];
+  const prevPred = src && src.r.history.length > 1 ? src.r.history[src.r.history.length - 2].time * Math.pow(cfg.dist / src.r.distance, 1.06) : null;
+  const longestEver = Math.max(0, ...runs.map(r => r.km));
+  const criteria = [
+    { label: 'Volume settimanale', sub: 'media ultime 4 settimane', value: weekly, target: cfg.weekly, unit: 'km' },
+    { label: 'Lungo più lungo', sub: 'ultime 6 settimane', value: longest, target: cfg.long, unit: 'km' },
+    { label: 'Corse a settimana', sub: 'media ultime 4 settimane', value: perWeek, target: cfg.perWeek, unit: '' },
+  ];
+  const ready = Math.round((criteria.reduce((a, c) => a + Math.min(1, c.value / c.target), 0) / criteria.length) * 100);
+  const goalTime = goal === 'half' ? 6900 : 15300; // 1:55:00 / 4:15:00
+  return (
+    <section>
+      <SectionTitle>Road to</SectionTitle>
+      <div className="mb-3 flex gap-2">
+        <Chip active={goal === 'half'} onClick={() => setGoal('half')}>Mezza maratona</Chip>
+        <Chip active={goal === 'marathon'} onClick={() => setGoal('marathon')}>Maratona</Chip>
+      </div>
+      <Card className="space-y-5 p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs text-muted">Tempo previsto · {cfg.name}</p>
+            <p className="font-display text-5xl font-bold leading-none tabular">{src ? formatRaceTime(src.pred) : '—'}</p>
+            {src && <p className="mt-1 text-xs text-muted tabular">{formatPace(src.pred / (cfg.dist / 1000))} /km · dal tuo record sui {src.r.key === 'half' ? '21,1 km' : src.r.key}</p>}
+          </div>
+          {prevPred && src && <p className="shrink-0 text-sm font-semibold text-accent tabular"><TrendingUp className="mr-1 inline h-4 w-4" />−{formatRaceTime(prevPred - src.pred)}</p>}
+        </div>
+
+        <div>
+          <div className="mb-1.5 flex items-baseline justify-between">
+            <p className="text-sm font-semibold">Preparazione</p>
+            <p className="font-display text-2xl font-bold tabular">{ready}%</p>
+          </div>
+          <div className="h-2.5 rounded-full bg-raised"><div className="h-full rounded-full bg-accent" style={{ width: `${ready}%` }} /></div>
+        </div>
+
+        <div className="space-y-3">
+          {criteria.map(c => {
+            const ok = c.value >= c.target;
+            return (
+              <div key={c.label} className="flex items-center gap-3">
+                <span className={cx('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', ok ? 'bg-accent/15 text-accent' : 'bg-raised text-faint')}>
+                  {ok ? <Check className="h-4 w-4" /> : <Target className="h-4 w-4" />}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold">{c.label}</p>
+                  <p className="text-[11px] text-faint">{c.sub}</p>
+                  <div className="mt-1 h-1.5 rounded-full bg-raised"><div className={cx('h-full rounded-full', ok ? 'bg-accent' : 'bg-warmup')} style={{ width: `${Math.min(100, (c.value / c.target) * 100)}%` }} /></div>
+                </div>
+                <p className="w-20 shrink-0 text-right text-sm tabular"><span className="font-semibold">{formatNumber(c.value, 'it')}</span><span className="text-muted"> / {c.target} {c.unit}</span></p>
+              </div>
+            );
+          })}
+        </div>
+
+        <div>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted">Traguardi</p>
+          <div className="flex flex-wrap gap-2">
+            {cfg.miles.map(m => {
+              const done = longestEver >= m - 0.05;
+              return (
+                <span key={m} className={cx('flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold', done ? 'bg-accent text-accent-ink' : 'bg-raised text-muted')}>
+                  {done ? <Check className="h-3.5 w-3.5" /> : <Flag className="h-3.5 w-3.5" />} {formatNumber(m, 'it')} km
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="rounded-2xl bg-raised p-3.5">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-semibold"><Target className="mr-1.5 inline h-4 w-4 text-accent" />Obiettivo {formatRaceTime(goalTime)}</p>
+            <button className="text-xs font-semibold text-accent">Modifica</button>
+          </div>
+          <p className="mt-1 text-xs text-muted">Passo gara {formatPace(goalTime / (cfg.dist / 1000))} /km{src ? ` · ${src.pred > goalTime ? `ti mancano ${formatRaceTime(src.pred - goalTime)}` : 'già alla tua portata'}` : ''}</p>
+        </div>
+      </Card>
+      <p className="mt-2 text-xs leading-relaxed text-faint">La previsione usa la formula di Riegel sul tuo record migliore e vale se sei allenato per la distanza. I valori di preparazione sono indicativi.</p>
+    </section>
+  );
+};
+
 /* ---------- Screen ---------- */
 
 const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onOpenAiAssistant }) => {
@@ -581,6 +678,8 @@ const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onOpenAiAssistant }) 
                 <p className="mt-2 text-xs leading-relaxed text-faint">{t('an_run_bands_hint', { km: MIN_RUN_KM })}</p>
               </section>
             )}
+
+            <RoadToProto history={state.history} records={a.running.records} />
 
             {/* Running records */}
             {a.running.records.length > 0 && (
