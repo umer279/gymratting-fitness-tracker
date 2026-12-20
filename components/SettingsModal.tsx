@@ -30,7 +30,7 @@ const StravaSection: React.FC = () => {
   const handleSync = () => run(async () => {
     const r = await stravaCall<{ imported: number; enriched?: number }>('sync');
     toast(r.imported > 0 ? t('strava_imported_toast', { count: r.imported }) : t('strava_up_to_date'));
-    if (r.imported > 0) await refetchUserData();
+    if (r.imported > 0 || (r.enriched ?? 0) > 0) await refetchUserData();
     setStatus(await stravaCall<StravaStatus>('status'));
   });
 

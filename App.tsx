@@ -93,16 +93,28 @@ const MainApp: React.FC = () => {
       window.history.replaceState(null, '', window.location.pathname + window.location.hash);
       if (result !== 'connected') toast(t('strava_connect_failed'), 'error');
     }
-    stravaCall<{ connected: boolean; imported: number; enriched?: number }>('sync')
-      .then(r => {
-        if (result === 'connected') toast(t('strava_connected_toast', { count: r.imported }));
-        else if (r.imported > 0) toast(t('strava_imported_toast', { count: r.imported }));
-        if (r.imported > 0 || (r.enriched ?? 0) > 0) refetchUserData();
-      })
-      .catch(e => {
-        console.warn('Strava sync failed', e);
-        if (result === 'connected') toast(t('strava_sync_failed'), 'error');
-      });
+    let lastSync = 0;
+    const sync = (first: boolean) => {
+      lastSync = Date.now();
+      stravaCall<{ connected: boolean; imported: number; enriched?: number }>('sync')
+        .then(r => {
+          if (first && result === 'connected') toast(t('strava_connected_toast', { count: r.imported }));
+          else if (r.imported > 0) toast(t('strava_imported_toast', { count: r.imported }));
+          if (r.imported > 0 || (r.enriched ?? 0) > 0) refetchUserData();
+        })
+        .catch(e => {
+          console.warn('Strava sync failed', e);
+          if (first && result === 'connected') toast(t('strava_sync_failed'), 'error');
+        });
+    };
+    sync(true);
+    // The app often stays open in the background: when it comes back (e.g. after a run),
+    // import again, so new runs and details Strava finished processing show up.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastSync > 2 * 60 * 1000) sync(false);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

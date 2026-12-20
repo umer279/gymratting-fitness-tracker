@@ -115,10 +115,31 @@ type StravaActivity = {
 
 type StravaActivityDetail = StravaActivity & {
   description?: string | null;
+  private_note?: string | null;
   calories?: number;
   device_name?: string;
-  splits_metric?: { split: number; distance: number; moving_time: number; elevation_difference?: number; average_heartrate?: number }[];
-  best_efforts?: { name: string; distance: number; elapsed_time: number; moving_time?: number }[];
+  start_date_local?: string;
+  workout_type?: number | null; // runs: 0 default, 1 race, 2 long run, 3 workout
+  elev_high?: number;
+  elev_low?: number;
+  average_temp?: number;
+  average_watts?: number;
+  suffer_score?: number | null;
+  perceived_exertion?: number | null;
+  trainer?: boolean;
+  achievement_count?: number;
+  pr_count?: number;
+  gear?: { name?: string; distance?: number } | null; // distance in metres
+  splits_metric?: {
+    split: number; distance: number; moving_time: number; elapsed_time?: number; elevation_difference?: number;
+    average_heartrate?: number; average_grade_adjusted_speed?: number; pace_zone?: number;
+  }[];
+  laps?: {
+    lap_index: number; name?: string; distance: number; moving_time: number; elapsed_time?: number;
+    total_elevation_gain?: number; average_heartrate?: number; max_heartrate?: number; average_cadence?: number;
+    max_speed?: number; pace_zone?: number;
+  }[];
+  best_efforts?: { name: string; distance: number; elapsed_time: number; moving_time?: number; pr_rank?: number | null }[];
 };
 
 const round = (n: number | undefined, digits = 0) => (n == null ? undefined : Math.round(n * 10 ** digits) / 10 ** digits);
@@ -135,20 +156,66 @@ const summaryStats = (a: StravaActivity) => ({
   maxSpeed: round(a.max_speed, 2),
 });
 
-/** Stats that only the single-activity endpoint has: calories, per-km splits, best efforts. */
+const WORKOUT_TYPES: Record<number, 'race' | 'long' | 'workout'> = { 1: 'race', 2: 'long', 3: 'workout' };
+/** Bump when detailStats reads more fields: runs read by an older version are read again. */
+const DETAIL_VERSION = 2;
+
+/**
+ * Right after an upload (Nike Run Club, Garmin...) Strava can still be processing the
+ * activity and answer without splits. Such a run is not marked as read, so the next sync
+ * reads it again; after a day we accept what there is (runs without GPS never get splits).
+ */
+const isComplete = (a: StravaActivityDetail) =>
+  (a.splits_metric?.length ?? 0) > 0 || !a.distance || Date.now() - new Date(a.start_date).getTime() > 86400000;
+
+/** Everything the single-activity endpoint has: calories, splits, laps, best efforts, effort, shoes... */
 const detailStats = (a: StravaActivityDetail) => ({
   ...summaryStats(a),
   calories: round(a.calories),
   device: a.device_name || undefined,
+  sportType: a.sport_type || a.type || undefined,
+  workoutType: a.workout_type ? WORKOUT_TYPES[a.workout_type] : undefined,
+  startLocal: a.start_date_local ? a.start_date_local.replace(/Z$/, '') : undefined,
+  elevHigh: round(a.elev_high, 1),
+  elevLow: round(a.elev_low, 1),
+  avgTemp: round(a.average_temp),
+  avgWatts: round(a.average_watts),
+  sufferScore: round(a.suffer_score ?? undefined),
+  perceivedExertion: a.perceived_exertion ?? undefined,
+  gear: a.gear?.name || undefined,
+  gearDistance: a.gear?.distance ? Math.round(a.gear.distance / 1000) : undefined,
+  treadmill: a.trainer || undefined,
+  privateNote: a.private_note?.trim() || undefined,
+  achievementCount: a.achievement_count || undefined,
+  prCount: a.pr_count || undefined,
   splits: (a.splits_metric || []).map(x => ({
     km: x.split,
     distance: Math.round(x.distance),
     movingTime: x.moving_time,
+    elapsedTime: x.elapsed_time,
     elevationDiff: round(x.elevation_difference, 1),
     avgHeartRate: round(x.average_heartrate),
+    gapPace: x.average_grade_adjusted_speed ? Math.round(1000 / x.average_grade_adjusted_speed) : undefined,
+    paceZone: x.pace_zone || undefined,
   })),
-  bestEfforts: (a.best_efforts || []).map(e => ({ name: e.name, distance: Math.round(e.distance), time: e.elapsed_time })),
-  detailed: true,
+  laps: (a.laps || []).map(l => ({
+    index: l.lap_index,
+    name: l.name || undefined,
+    distance: Math.round(l.distance),
+    movingTime: l.moving_time,
+    elapsedTime: l.elapsed_time,
+    elevationGain: round(l.total_elevation_gain, 1),
+    avgHeartRate: round(l.average_heartrate),
+    maxHeartRate: round(l.max_heartrate),
+    avgCadence: l.average_cadence ? Math.round(l.average_cadence * 2) : undefined,
+    maxSpeed: round(l.max_speed, 2),
+    paceZone: l.pace_zone || undefined,
+  })),
+  bestEfforts: (a.best_efforts || []).map(e => ({
+    name: e.name, distance: Math.round(e.distance), time: e.elapsed_time, prRank: e.pr_rank || undefined,
+  })),
+  detailed: isComplete(a),
+  detailVersion: isComplete(a) ? DETAIL_VERSION : undefined,
 });
 
 const DETAILS_PER_SYNC = 25; // Strava allows 100 requests / 15 min; the rest is read at the next sync.
@@ -157,7 +224,9 @@ const DETAILS_PER_SYNC = 25; // Strava allows 100 requests / 15 min; the rest is
 const enrich = async (db: SupabaseClient, userId: string, token: string) => {
   const { data } = await db.from('history').select('id,strava_activity_id,exercises')
     .eq('user_id', userId).not('strava_activity_id', 'is', null).order('date', { ascending: false });
-  const todo = (data || []).filter(r => !r.exercises?.[0]?.cardioPerformance?.detailed).slice(0, DETAILS_PER_SYNC);
+  const todo = (data || [])
+    .filter(r => (r.exercises?.[0]?.cardioPerformance?.detailVersion || 0) < DETAIL_VERSION)
+    .slice(0, DETAILS_PER_SYNC);
   let enriched = 0;
   for (const row of todo) {
     const res = await fetch(`${STRAVA}/api/v3/activities/${row.strava_activity_id}`, { headers: { authorization: `Bearer ${token}` } });
@@ -165,7 +234,9 @@ const enrich = async (db: SupabaseClient, userId: string, token: string) => {
     if (!res.ok) continue;
     const a = (await res.json()) as StravaActivityDetail;
     const [first, ...rest] = row.exercises;
-    const exercises = [{ ...first, notes: a.description?.trim() || undefined, cardioPerformance: detailStats(a) }, ...rest];
+    // Keep notes the user already wrote or edited in the app; otherwise take the Strava description.
+    const notes = first.notes?.trim() || a.description?.trim() || undefined;
+    const exercises = [{ ...first, notes, cardioPerformance: detailStats(a) }, ...rest];
     const { error } = await db.from('history').update({ exercises }).eq('id', row.id);
     if (!error) enriched++;
   }

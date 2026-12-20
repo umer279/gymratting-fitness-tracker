@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useFitness } from '../context/FitnessContext';
 import { WorkoutHistory, ExerciseType, CardioPerformance } from '../types';
 import { Trash2, RefreshCw, ChevronRight, CalendarDays, Timer, Layers, Sparkles, Copy, Share2, Download } from 'lucide-react';
@@ -7,6 +7,8 @@ import { Button, Card, Chip, EmptyState, IconButton, ScreenHeader, Sheet, useFee
 import { formatDate, formatDuration, formatWorkoutDuration } from '../lib/format';
 import { buildWorkoutExport, filterWorkoutsByRange, ExportRange } from '../lib/exportWorkouts';
 import { formatNumber, formatPace } from '../lib/analytics';
+import { stravaCall } from '../lib/strava';
+import { IS_DEMO } from '../lib/demo';
 
 const workingSets = (w: WorkoutHistory) => w.exercises.reduce((acc, e) => acc + (e.sets?.filter(s => !s.isWarmup).length || 0), 0);
 const volume = (w: WorkoutHistory) =>
@@ -30,17 +32,35 @@ const copyText = async (text: string) => {
   }
 };
 
-const ExportSheet: React.FC<{ onClose: () => void; initialWorkouts?: WorkoutHistory[] }> = ({ onClose, initialWorkouts }) => {
-  const { state } = useFitness();
+/** A Strava run whose full details (splits, laps...) have not been read yet. */
+const needsStravaDetails = (w: WorkoutHistory) =>
+  !!w.strava_activity_id && !w.exercises[0]?.cardioPerformance?.detailVersion;
+
+const ExportSheet: React.FC<{ onClose: () => void; workoutId?: string }> = ({ onClose, workoutId }) => {
+  const { state, refetchUserData } = useFitness();
   const { t, language } = useLanguage();
   const { toast } = useFeedback();
   const [range, setRange] = useState<ExportRange>('30');
   const [includePrompt, setIncludePrompt] = useState(true);
 
   const workouts = useMemo(
-    () => initialWorkouts ?? filterWorkoutsByRange(state.history, range),
-    [initialWorkouts, state.history, range],
+    () => (workoutId ? state.history.filter(w => w.id === workoutId) : filterWorkoutsByRange(state.history, range)),
+    [workoutId, state.history, range],
   );
+
+  // Right after a run, Strava may not have had the splits yet at the last sync:
+  // read the missing details now, so the export has everything.
+  const [stravaState, setStravaState] = useState<'idle' | 'loading' | 'done'>('idle');
+  const missingDetails = workouts.some(needsStravaDetails);
+  useEffect(() => {
+    if (IS_DEMO || !missingDetails || stravaState !== 'idle') return;
+    setStravaState('loading');
+    stravaCall<{ imported: number; enriched?: number }>('sync')
+      .then(r => (r.imported > 0 || (r.enriched ?? 0) > 0 ? refetchUserData() : undefined))
+      .catch(e => console.warn('Strava sync failed', e))
+      .finally(() => setStravaState('done'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingDetails]);
   const text = useMemo(
     () => buildWorkoutExport({ history: workouts, exercises: state.exercises, plans: state.plans, language, includePrompt }),
     [workouts, state.exercises, state.plans, language, includePrompt],
@@ -100,7 +120,16 @@ const ExportSheet: React.FC<{ onClose: () => void; initialWorkouts?: WorkoutHist
     >
       <p className="mb-4 text-sm text-muted">{t('export_ai_subtitle')}</p>
 
-      {!initialWorkouts && (
+      {stravaState === 'loading' && (
+        <p className="mb-4 flex items-center gap-2 rounded-2xl bg-raised px-4 py-3 text-sm text-muted">
+          <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />{t('export_strava_loading')}
+        </p>
+      )}
+      {stravaState === 'done' && missingDetails && (
+        <p className="mb-4 rounded-2xl bg-raised px-4 py-3 text-sm text-muted">{t('export_strava_pending')}</p>
+      )}
+
+      {!workoutId && (
         <div className="-mx-5 mb-4 flex gap-2 overflow-x-auto px-5 pb-1">
           {ranges.map(r => (
             <Chip key={r.value} active={range === r.value} onClick={() => setRange(r.value)}>{r.label}</Chip>
@@ -239,7 +268,7 @@ const HistoryDetailSheet: React.FC<{ workout: WorkoutHistory; onClose: () => voi
         </>
       }
     >
-      {exporting && <ExportSheet initialWorkouts={[workout]} onClose={() => setExporting(false)} />}
+      {exporting && <ExportSheet workoutId={workout.id} onClose={() => setExporting(false)} />}
       <div className="mb-4 grid grid-cols-3 gap-2 text-center">
         {[
           { icon: CalendarDays, value: formatDate(workout.date, language, { day: 'numeric', month: 'short' }) },

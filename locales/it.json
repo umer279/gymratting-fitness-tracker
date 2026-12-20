@@ -274,6 +274,8 @@
   "export_ai_button": "Esporta per IA",
   "export_ai_title": "Esporta per IA",
   "export_ai_subtitle": "Copia gli allenamenti in un testo pronto da incollare nella chat di un assistente IA (ChatGPT, Claude, Gemini…) per farli analizzare.",
+  "export_strava_loading": "Scarico da Strava i dettagli mancanti (parziali, giri…)",
+  "export_strava_pending": "Strava non ha ancora elaborato tutti i dettagli di questa corsa. Riprova tra qualche minuto per avere anche i parziali.",
   "export_range_last": "Ultimo",
   "export_range_days": "{{n}} giorni",
   "export_range_all": "Tutti",

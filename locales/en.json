@@ -274,6 +274,8 @@
   "export_ai_button": "Export for AI",
   "export_ai_title": "Export for AI",
   "export_ai_subtitle": "Turn your workouts into text you can paste into an AI assistant chat (ChatGPT, Claude, Gemini…) for analysis.",
+  "export_strava_loading": "Fetching missing details from Strava (splits, laps…)",
+  "export_strava_pending": "Strava hasn't finished processing this run yet. Try again in a few minutes to get the splits too.",
   "export_range_last": "Latest",
   "export_range_days": "{{n}} days",
   "export_range_all": "All",
